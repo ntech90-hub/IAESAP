@@ -1,0 +1,53 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Tipografía oficial — Manual de Identidad Visual ESAP (Marzo 2026) */
+  --font-display: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-vigilada: Verdana, Geneva, Tahoma, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Paleta principal y secundaria oficial ESAP */
+  --color-esap-blue: #0F62AC;         /* Pantone 301 C */
+  --color-esap-blue-light: #3C8CDC;   /* Pantone 279 C */
+  --color-esap-blue-dark: #002E6D;    /* Pantone 103-8 C */
+  --color-esap-ribbon: #0665AD;       /* Cinta Dirección Nacional */
+  --color-esap-black: #333333;        /* Pantone 179-15 C */
+  --color-esap-gray-dark: #808080;    /* Pantone 80413 C */
+  --color-esap-gray-light: #CCCCCC;   /* Pantone 179-3 C */
+
+  /* Colores complementarios oficiales */
+  --color-esap-accent-red: #E11A4F;
+  --color-esap-accent-green: #52B16D;
+  --color-esap-accent-yellow: #EBA720;
+
+  /* Superficies */
+  --color-esap-canvas: #F5F7FA;
+  --color-esap-surface-dark: #0F2038;
+  --color-esap-canvas-dark: #0A1628;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

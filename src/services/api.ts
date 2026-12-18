@@ -1,0 +1,287 @@
+import type {
+  AdminDocument,
+  AdminProfile,
+  AuditLogItem,
+  ChatMessage,
+  ConversationItem,
+  DocumentChunkItem,
+  ReadyDocument,
+  SourceCitation,
+  UserProfile,
+} from '../types';
+import type { RegistrationFormValues } from '../schemas/registration';
+
+const USER_TOKEN_KEY = 'cd_user_token';
+const ADMIN_TOKEN_KEY = 'cd_admin_token';
+
+function getAuthHeaders(kind: 'user' | 'admin' | 'none' = 'none'): HeadersInit {
+  const token =
+    kind === 'user'
+      ? localStorage.getItem(USER_TOKEN_KEY)
+      : kind === 'admin'
+        ? localStorage.getItem(ADMIN_TOKEN_KEY)
+        : null;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function requestJson<T>(
+  url: string,
+  options: RequestInit = {},
+  authKind: 'user' | 'admin' | 'none' = 'none',
+): Promise<T> {
+  const res = await fetch(url, {
+    ...options,
+    credentials: 'include',
+    headers: {
+      ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...getAuthHeaders(authKind),
+      ...(options.headers ?? {}),
+    },
+  });
+
+  if (!res.ok) {
+    let message = 'Ocurrió un error al comunicarse con el servidor.';
+    try {
+      const errBody = (await res.json()) as { error?: string };
+      if (errBody?.error) message = errBody.error;
+    } catch {
+      // mantener mensaje amigable por defecto
+    }
+    const error = new Error(message) as Error & { status?: number };
+    error.status = res.status;
+    throw error;
+  }
+
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getEntities: (q: string) =>
+    requestJson<{ entities: string[] }>(`/api/entities?q=${encodeURIComponent(q)}`),
+
+  registerUser: async (values: RegistrationFormValues) => {
+    const data = await requestJson<{
+      user: UserProfile;
+      reused: boolean;
+      conversation: ConversationItem;
+      token: string;
+    }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(values),
+    });
+    localStorage.setItem(USER_TOKEN_KEY, data.token);
+    return data;
+  },
+
+  startDemoSession: async () => {
+    const data = await requestJson<{
+      user: UserProfile;
+      reused: boolean;
+      conversation: ConversationItem;
+      token: string;
+    }>('/api/auth/demo', {
+      method: 'POST',
+    });
+    localStorage.setItem(USER_TOKEN_KEY, data.token);
+    return data;
+  },
+
+  getCurrentUser: () => requestJson<{ user: UserProfile }>('/api/auth/me', {}, 'user'),
+
+  logoutUser: async () => {
+    await requestJson('/api/auth/logout', { method: 'POST' }, 'user').catch(() => {});
+    localStorage.removeItem(USER_TOKEN_KEY);
+  },
+
+  getReadyDocuments: () =>
+    requestJson<{ documents: ReadyDocument[] }>('/api/documents', {}, 'user'),
+
+  getDocumentChunks: (documentId: string) =>
+    requestJson<{ document: ReadyDocument; chunks: DocumentChunkItem[] }>(
+      `/api/documents/${documentId}/chunks`,
+      {},
+      'user',
+    ),
+
+  uploadSource: (file: File, name: string, citationReference: string) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (name.trim()) formData.append('name', name.trim());
+    if (citationReference.trim()) formData.append('citationReference', citationReference.trim());
+    return requestJson<{ document: ReadyDocument }>(
+      '/api/sources/upload',
+      { method: 'POST', body: formData },
+      'user',
+    );
+  },
+
+  addReferenceSource: (payload: {
+    title: string;
+    citationReference: string;
+    content: string;
+  }) =>
+    requestJson<{ document: ReadyDocument }>(
+      '/api/sources/reference',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'user',
+    ),
+
+  deleteSource: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/sources/${id}`, { method: 'DELETE' }, 'user'),
+
+  getConversations: () =>
+    requestJson<{ conversations: ConversationItem[] }>('/api/conversations', {}, 'user'),
+
+  createConversation: (title = 'Nueva conversación') =>
+    requestJson<{ conversation: ConversationItem }>(
+      '/api/conversations',
+      { method: 'POST', body: JSON.stringify({ title }) },
+      'user',
+    ),
+
+  deleteConversation: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/conversations/${id}`, { method: 'DELETE' }, 'user'),
+
+  getMessages: (conversationId: string) =>
+    requestJson<{ conversation: ConversationItem; messages: ChatMessage[] }>(
+      `/api/conversations/${conversationId}/messages`,
+      {},
+      'user',
+    ),
+
+  streamMessage: async (
+    conversationId: string,
+    content: string,
+    signal: AbortSignal,
+    handlers: {
+      onUserMessage: (msg: ChatMessage) => void;
+      onStatus: (status: string) => void;
+      onSources: (sources: SourceCitation[]) => void;
+      onDelta: (delta: string) => void;
+      onDone: (msg: ChatMessage) => void;
+      onError: (msg: string) => void;
+    },
+    documentIds?: string[],
+  ) => {
+    const res = await fetch(`/api/conversations/${conversationId}/messages`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders('user'),
+      },
+      body: JSON.stringify({ content, documentIds }),
+      signal,
+    });
+
+    if (!res.ok || !res.body) {
+      let msg = 'No fue posible enviar la consulta.';
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body.error) msg = body.error;
+      } catch {
+        // noop
+      }
+      handlers.onError(msg);
+      return;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() ?? '';
+
+      for (const block of blocks) {
+        const lines = block.split('\n');
+        let eventName = 'message';
+        let dataLine = '';
+        for (const line of lines) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+        }
+        if (!dataLine) continue;
+        try {
+          const payload = JSON.parse(dataLine) as Record<string, unknown>;
+          if (eventName === 'userMessage' && payload.message) {
+            handlers.onUserMessage(payload.message as ChatMessage);
+          } else if (eventName === 'status' && typeof payload.message === 'string') {
+            handlers.onStatus(payload.message);
+          } else if (eventName === 'sources' && Array.isArray(payload.sources)) {
+            handlers.onSources(payload.sources as SourceCitation[]);
+          } else if (eventName === 'delta' && typeof payload.text === 'string') {
+            handlers.onDelta(payload.text);
+          } else if (eventName === 'done' && payload.message) {
+            handlers.onDone(payload.message as ChatMessage);
+          } else if (eventName === 'error' && typeof payload.message === 'string') {
+            handlers.onError(payload.message);
+          }
+        } catch {
+          // ignorar línea malformada
+        }
+      }
+    }
+  },
+
+  // Admin
+  adminLogin: async (email: string, password: string) => {
+    const data = await requestJson<{ admin: AdminProfile; token: string }>('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+    return data;
+  },
+
+  getAdminMe: () => requestJson<{ admin: AdminProfile }>('/api/admin/me', {}, 'admin'),
+
+  adminLogout: async () => {
+    await requestJson('/api/admin/logout', { method: 'POST' }, 'admin').catch(() => {});
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
+  },
+
+  getAdminDocuments: () =>
+    requestJson<{ documents: AdminDocument[] }>('/api/admin/documents', {}, 'admin'),
+
+  uploadDocument: (file: File, name: string) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (name.trim()) formData.append('name', name.trim());
+    return requestJson<{ document: AdminDocument }>(
+      '/api/admin/documents',
+      { method: 'POST', body: formData },
+      'admin',
+    );
+  },
+
+  deleteDocument: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/admin/documents/${id}`, { method: 'DELETE' }, 'admin'),
+
+  getAdminUsers: () => requestJson<{ users: UserProfile[] }>('/api/admin/users', {}, 'admin'),
+
+  getAdminAuditLogs: () =>
+    requestJson<{ logs: AuditLogItem[] }>('/api/admin/audit-logs', {}, 'admin'),
+
+  downloadExport: async (format: 'csv' | 'json') => {
+    const res = await fetch(`/api/admin/export?format=${format}`, {
+      credentials: 'include',
+      headers: getAuthHeaders('admin'),
+    });
+    if (!res.ok) throw new Error('No fue posible exportar las conversaciones.');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `conversaciones-auditoria.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+};

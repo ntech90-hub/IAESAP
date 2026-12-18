@@ -1,0 +1,6 @@
+{
+  "name": "Consulta Documental",
+  "description": "Plataforma de consulta documental contextualizada con inteligencia artificial local (Gemma 4 12B en Ollama y RAG con pgvector) para funcionarios públicos colombianos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
