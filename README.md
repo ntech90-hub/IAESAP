@@ -9,6 +9,16 @@ Aplicación web para que administradores y funcionarios públicos colombianos co
 - **Base de datos (producción)**: PostgreSQL 16 + `pgvector` (`vector(1024)` para `bge-m3`, índice HNSW, tabla `admins` y `audit_logs`). Migraciones en `/database/migrations/001_initial_schema.sql` y `/database/prisma/schema.prisma`.
 - **IA Local**: Ollama en red interna Docker (`http://ollama:11434`, sin exposición al exterior) con `gemma4:12b` (chat) y `bge-m3` (embeddings).
 
+## Sincronización con AnythingLLM
+
+Las cargas desde React pasan por el backend: este mantiene la API key y agrega el documento al workspace configurado en `ANYTHINGLLM_CHAT_MODEL`. En el panel administrativo, la pestaña **Workspaces** permite crear workspaces en AnythingLLM y asignarles documentos listos. La asignación queda guardada en `data/store.json`; **Sincronizar documentos existentes** respeta esa asignación y envía al workspace configurado solo los documentos que aún no tienen uno.
+
+La API administrativa incluye `GET /api/admin/workspaces`, `POST /api/admin/workspace` y `POST /api/admin/workspaces/:id/documents`. Todas las rutas requieren sesión de administrador. Los documentos se asignan a un único workspace desde la interfaz; un documento ya asignado no se puede mover desde ese formulario.
+
+Los documentos históricos se envían como texto reconstruido de sus fragmentos almacenados, incluyendo página y sección. Las cargas nuevas y las referencias también se sincronizan automáticamente.
+
+El workspace de AnythingLLM es la fuente base del chat, incluso cuando no hay documentos locales. Los archivos y referencias agregados desde React son fuentes locales adicionales y opcionales.
+
 ## Despliegue con Docker Compose
 
 1. Copia el archivo de entorno y ajusta secretos:

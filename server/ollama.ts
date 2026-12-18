@@ -52,7 +52,7 @@ const generationQueue = new ConcurrencyQueue(config.ollama.numParallel);
 
 function formatContextBlock(sources: SourceCitation[]): string {
   if (sources.length === 0) {
-    return '<CONTEXTO_DOCUMENTAL>\n(No se encontraron fragmentos relevantes en las fuentes seleccionadas.)\n</CONTEXTO_DOCUMENTAL>';
+    return '<CONTEXTO_DOCUMENTAL_LOCAL>\n(No se seleccionaron fragmentos locales adicionales.)\n</CONTEXTO_DOCUMENTAL_LOCAL>';
   }
   const items = sources.map((s, idx) => {
     const loc = [s.page ? `pág. ${s.page}` : null, s.section ? `sección: ${s.section}` : null]
@@ -61,7 +61,7 @@ function formatContextBlock(sources: SourceCitation[]): string {
     const refLine = s.citationReference ? `\nReferencia bibliográfica: ${s.citationReference}` : '';
     return `[${idx + 1}] Documento: ${s.documentName}${loc ? ` (${loc})` : ''}${refLine}\n${s.excerpt}`;
   });
-  return `<CONTEXTO_DOCUMENTAL>\n${items.join('\n\n')}\n</CONTEXTO_DOCUMENTAL>`;
+  return `<CONTEXTO_DOCUMENTAL_LOCAL>\n${items.join('\n\n')}\n</CONTEXTO_DOCUMENTAL_LOCAL>`;
 }
 
 export interface StreamCallbacks {
@@ -69,6 +69,67 @@ export interface StreamCallbacks {
   onDelta: (text: string) => void;
   onDone: (fullText: string) => void;
   onError: (friendlyMessage: string) => void;
+}
+
+export function stripReasoningText(text: string): string {
+  let cleaned = text;
+  cleaned = cleaned.replace(/<\s*(?:think|analysis)\b[^>]*>[\s\S]*?<\s*\/\s*(?:think|analysis)\s*>/gi, '');
+  cleaned = cleaned.replace(/<\s*(?:think|analysis)\b[^>]*>[\s\S]*$/gi, '');
+  cleaned = cleaned.replace(/<\s*\/\s*(?:think|analysis)\s*>/gi, '');
+  return cleaned.trim();
+}
+
+export class ReasoningTextFilter {
+  private buffer = '';
+  private hidden = false;
+
+  push(text: string): string {
+    this.buffer += text;
+    let visibleOutput = '';
+
+    while (this.buffer.length > 0) {
+      const tagRe = /<\s*\/?\s*(?:think|analysis)\b[^>]*>/gi;
+      const match = tagRe.exec(this.buffer);
+
+      if (!match) break;
+
+      const before = this.buffer.slice(0, match.index);
+      const tag = match[0];
+      this.buffer = this.buffer.slice(match.index + tag.length);
+
+      if (/^<\s*\//.test(tag)) {
+        this.hidden = false;
+      } else if (!before && !this.hidden) {
+        this.hidden = true;
+      } else if (before && !this.hidden) {
+        visibleOutput += before;
+        this.hidden = true;
+      } else if (this.hidden && /^<\s*\//.test(tag)) {
+        this.hidden = false;
+      }
+    }
+
+    const partialStart = this.buffer.lastIndexOf('<');
+    if (partialStart >= 0 && !this.buffer.slice(partialStart).includes('>')) {
+      if (!this.hidden) visibleOutput += this.buffer.slice(0, partialStart);
+      this.buffer = this.buffer.slice(partialStart);
+    } else {
+      if (!this.hidden) visibleOutput += this.buffer;
+      this.buffer = '';
+    }
+    return visibleOutput;
+  }
+
+  finish(): string {
+    if (this.hidden) {
+      this.buffer = '';
+      this.hidden = false;
+      return '';
+    }
+    const output = stripReasoningText(this.buffer);
+    this.buffer = '';
+    return output;
+  }
 }
 
 async function fetchOllamaWithRetry(
@@ -126,8 +187,8 @@ export async function streamRagAnswer(params: {
     }));
     const userPrompt = `${contextBlock}\n\n<PREGUNTA_USUARIO>\n${question}\n</PREGUNTA_USUARIO>`;
 
-    // 1. Modo principal de producción: Ollama local (gemma4:12b) con streaming NDJSON
-    if (config.ollama.baseUrl) {
+    // 1. Modo principal de producción: AnythingLLM con streaming
+    if (config.anythingLLM.baseUrl) {
       callbacks.onStatus('Escribiendo...');
 
       const primaryMessages = [
@@ -136,55 +197,31 @@ export async function streamRagAnswer(params: {
         { role: 'user', content: userPrompt },
       ];
 
-      const buildBody = (messages: Array<{ role: string; content: string }>, includeKeepAlive: boolean) => {
+      const buildBody = (messages: Array<{ role: string; content: string }>) => {
         const payload: Record<string, unknown> = {
-          model: config.ollama.chatModel,
-          stream: true,
-          options: {
-            temperature: config.ollama.temperature,
-            num_ctx: config.ollama.numCtx,
-          },
+          model: config.anythingLLM.chatModel,
           messages,
+          stream: true,
+          temperature: config.anythingLLM.temperature,
         };
-        if (includeKeepAlive && config.ollama.keepAlive) {
-          payload.keep_alive = config.ollama.keepAlive;
-        }
         return JSON.stringify(payload);
       };
 
+      const apiRoot = config.anythingLLM.baseUrl.replace(/\/api(?:\/v1)?$/i, '');
+      const endpoint = `${apiRoot}/api/v1/openai/chat/completions`;
       let res = await fetchOllamaWithRetry(
-        `${config.ollama.baseUrl}/api/chat`,
+        endpoint,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: buildBody(primaryMessages, true),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${config.anythingLLM.apiKey}`,
+          },
+          body: buildBody(primaryMessages),
         },
         signal,
         callbacks.onStatus,
       );
-
-      // Si Ollama responde HTTP 400 (p. ej. keep_alive inválido o plantilla sin soporte de rol system),
-      // registramos el detalle exacto y reintentamos con el formato más compatible.
-      if (res.status === 400) {
-        const firstErrBody = await res.text().catch(() => '');
-        console.warn('[ollama/stream] HTTP 400 detalle:', firstErrBody || '(sin detalle)');
-
-        const compatibleMessages = [
-          ...recentHistory,
-          { role: 'user', content: `${systemPrompt}\n\n${userPrompt}` },
-        ];
-        res = await fetchOllamaWithRetry(
-          `${config.ollama.baseUrl}/api/chat`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: buildBody(compatibleMessages, false),
-          },
-          signal,
-          callbacks.onStatus,
-          0,
-        );
-      }
 
       if (!res.ok || !res.body) {
         const errBody = await res.text().catch(() => '');
@@ -195,21 +232,19 @@ export async function streamRagAnswer(params: {
         } catch {
           // conservar texto plano
         }
-        const errMsg = `Ollama HTTP ${res.status}${detail ? `: ${detail}` : ''}`;
-        if (res.status === 404 || /not found/i.test(detail)) {
-          callbacks.onError(
-            `El modelo "${config.ollama.chatModel}" no está disponible en Ollama. Verifica que esté descargado con: ollama pull ${config.ollama.chatModel}`,
-          );
-          console.error('[ollama/stream]', errMsg);
-          return;
-        }
-        throw new Error(errMsg);
+        const errMsg = `AnythingLLM HTTP ${res.status}${detail ? `: ${detail}` : ''}`;
+        console.error('[anythingLLM/stream]', errMsg);
+        callbacks.onError(
+          `No se pudo conectar con AnythingLLM. Verifica la URL y la API Key.`,
+        );
+        return;
       }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       let fullText = '';
+      const textFilter = new ReasoningTextFilter();
 
       while (true) {
         const { value, done } = await reader.read();
@@ -223,25 +258,38 @@ export async function streamRagAnswer(params: {
         buffer = lines.pop() ?? '';
         for (const line of lines) {
           const trimmed = line.trim();
-          if (!trimmed) continue;
+          if (!trimmed.startsWith('data:')) continue;
+          const content = trimmed.slice('data:'.length).trim();
+          if (!content || content === '[DONE]') continue;
           try {
-            const chunk = JSON.parse(trimmed) as { message?: { content?: string }; done?: boolean };
-            const delta = chunk.message?.content ?? '';
+            const chunk = JSON.parse(content) as {
+              choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+            };
+            const delta = chunk.choices?.[0]?.delta?.content ?? '';
             if (delta) {
-              fullText += delta;
-              callbacks.onDelta(delta);
+              const visible = textFilter.push(delta);
+              if (visible) {
+                fullText += visible;
+                callbacks.onDelta(visible);
+              }
             }
           } catch {
-            // ignorar fragmentos parciales inválidos
+            // Ignorar eventos SSE que no sean JSON.
           }
         }
       }
 
-      callbacks.onDone(fullText.trim() || 'No encontré información sobre esto en los documentos cargados del proyecto.');
+      const finalChunk = textFilter.finish();
+      if (finalChunk) {
+        fullText += finalChunk;
+        callbacks.onDelta(finalChunk);
+      }
+      const cleanedText = stripReasoningText(fullText).trim();
+      callbacks.onDone(cleanedText || 'No encontré información sobre esto en los documentos cargados del proyecto.');
       return;
     }
 
-    // 2. Modo preview cuando OLLAMA_BASE_URL no está configurado: fallback server-side con Gemini
+    // 2. Modo preview cuando ANYTHINGLLM_BASE_URL no está configurado: fallback server-side con Gemini
     if (config.geminiApiKey && config.geminiApiKey !== 'MY_GEMINI_API_KEY') {
       callbacks.onStatus('Escribiendo...');
       const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
@@ -256,22 +304,32 @@ export async function streamRagAnswer(params: {
       });
 
       let fullText = '';
+      const textFilter = new ReasoningTextFilter();
       for await (const event of stream) {
         if (signal.aborted) return;
         if (event.event_type === 'step.delta' && 'delta' in event && event.delta && 'text' in event.delta) {
           const text = String(event.delta.text ?? '');
           if (text) {
-            fullText += text;
-            callbacks.onDelta(text);
+            const visible = textFilter.push(text);
+            if (visible) {
+              fullText += visible;
+              callbacks.onDelta(visible);
+            }
           }
         }
       }
 
-      callbacks.onDone(fullText.trim() || 'No encontré información sobre esto en los documentos cargados del proyecto.');
+      const finalChunk = textFilter.finish();
+      if (finalChunk) {
+        fullText += finalChunk;
+        callbacks.onDelta(finalChunk);
+      }
+      const cleanedText = stripReasoningText(fullText).trim();
+      callbacks.onDone(cleanedText || 'No encontré información sobre esto en los documentos cargados del proyecto.');
       return;
     }
 
-    // 3. Respuesta extractiva segura cuando no hay ni Ollama ni API key configurada
+    // 3. Respuesta extractiva segura cuando no hay ni AnythingLLM ni API key configurada
     callbacks.onStatus('Escribiendo...');
     let responseText = '';
     if (sources.length === 0) {
@@ -297,7 +355,7 @@ export async function streamRagAnswer(params: {
     callbacks.onDone(built.trim());
   } catch (err) {
     if (signal.aborted) return;
-    console.error('[ollama/stream] Error generando respuesta:', err);
+    console.error('[anythingLLM/stream] Error generando respuesta:', err);
     callbacks.onError(
       'No fue posible obtener respuesta del asistente en este momento. Intenta de nuevo en unos segundos.',
     );

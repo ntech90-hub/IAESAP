@@ -21,7 +21,6 @@ function AppShell() {
   const [view, setView] = useState<ViewMode>('register');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [initialConversationId, setInitialConversationId] = useState<string | undefined>();
-  const [initialPrompt, setInitialPrompt] = useState<string | undefined>();
   const [reusedNotice, setReusedNotice] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
 
@@ -52,11 +51,9 @@ function AppShell() {
     profile: UserProfile,
     conversation: ConversationItem,
     reused: boolean,
-    preparedPrompt?: string,
   ) => {
     setUser(profile);
     setInitialConversationId(conversation.id);
-    setInitialPrompt(preparedPrompt);
     setReusedNotice(reused);
     setView('chat');
   };
@@ -65,14 +62,13 @@ function AppShell() {
     await api.logoutUser();
     setUser(null);
     setInitialConversationId(undefined);
-    setInitialPrompt(undefined);
     setReusedNotice(false);
     setView('register');
   };
 
   if (checkingSession) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#002E6D] text-sm text-white/80">
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
         Cargando aplicación...
       </div>
     );
@@ -93,7 +89,6 @@ function AppShell() {
       <ChatView
         user={user}
         initialConversationId={initialConversationId}
-        initialPrompt={initialPrompt}
         reusedNotice={reusedNotice}
         darkMode={darkMode}
         onToggleTheme={() => setDarkMode((d) => !d)}

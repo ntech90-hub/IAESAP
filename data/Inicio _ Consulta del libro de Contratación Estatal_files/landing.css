@@ -1,0 +1,433 @@
+/* Estilos propios de la landing (index.html).
+   Complementan la plantilla APT; todo lo demás sale de estilos.css y Bootstrap. */
+
+:root {
+  --color-menta: #34D399;
+  --color-menta-claro: #6EE7B7;
+}
+
+/* El menú fijo no tapa los títulos al saltar a una sección */
+section[id] {
+  scroll-margin-top: 90px;
+}
+
+/* ---------- Hero ---------- */
+.lp-hero {
+  position: relative;
+  overflow: hidden;
+  /* Foto de fondo con degradado grafito azulado, casi opaco */
+  background-color: #161E2C;
+  background-image:
+    linear-gradient(120deg, rgba(22, 30, 44, 0.93) 0%, rgba(40, 54, 76, 0.88) 100%),
+    url('../images/hero-teclado.jpg');
+  background-size: cover;
+  background-position: center;
+  color: var(--white);
+}
+
+.lp-hero::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.lp-hero::after {
+  width: 280px;
+  height: 280px;
+  left: -120px;
+  bottom: -140px;
+  border: 40px solid rgba(52, 211, 153, 0.2);
+}
+
+.lp-hero .container {
+  position: relative;
+  z-index: 1;
+}
+
+.lp-hero h1 {
+  color: var(--white);
+  text-align: left;
+  font-size: clamp(2rem, 4.5vw, 3.25rem);
+  line-height: 1.1;
+}
+
+.lp-hero h1 .lp-resalte {
+  color: var(--color-menta);
+}
+
+.lp-hero p {
+  color: var(--white);
+}
+
+.lp-eyebrow {
+  display: inline-block;
+  padding: .3rem .9rem;
+  border-radius: 2rem;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--white) !important;
+  font-family: var(--nunito);
+  font-weight: 800;
+  font-size: .9rem;
+  letter-spacing: .02em;
+}
+
+.lp-check {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.lp-check li {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-bottom: .5rem;
+  color: var(--white);
+}
+
+.lp-check .material-symbols-rounded {
+  color: var(--color-menta);
+}
+
+/* Tarjeta del constructor */
+.lp-form {
+  position: relative;
+  background: var(--white);
+  border-radius: 1.25rem;
+  padding: 1.75rem;
+  box-shadow: 0 1.5rem 3rem rgba(10, 52, 102, 0.35);
+  color: var(--color-neutro_primary);
+}
+
+.lp-form h2 {
+  font-size: 1.5rem;
+  color: var(--color-ESAP_dark);
+}
+
+.lp-form p,
+.lp-form label {
+  color: var(--color-neutro_primary);
+}
+
+.lp-form .form-label {
+  font-weight: 700;
+  font-size: .95rem;
+}
+
+.lp-form textarea {
+  background: var(--color-ESAP_background);
+  font-size: 1.05rem;
+}
+
+/* Insignia flotante sobre la tarjeta */
+.lp-insignia {
+  position: absolute;
+  top: -1.1rem;
+  right: 1.5rem;
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .35rem .9rem;
+  border-radius: 2rem;
+  background: var(--color-menta);
+  color: var(--color-ESAP_dark);
+  font-family: var(--nunito);
+  font-weight: 900;
+  font-size: .85rem;
+  box-shadow: 0 .5rem 1rem rgba(0, 0, 0, .15);
+}
+
+.lp-insignia .material-symbols-rounded {
+  font-size: 1.1rem;
+}
+
+.btn-acento {
+  background: var(--color-menta);
+  border: 1px solid var(--color-menta);
+  color: var(--color-ESAP_dark);
+  font-weight: 800;
+  border-radius: 50rem;
+}
+
+.btn-acento:hover,
+.btn-acento:focus {
+  background: var(--color-menta-claro);
+  color: var(--color-ESAP_dark);
+}
+
+/* ---------- Franja de datos (oculta por ahora en index.html) ---------- */
+.lp-datos {
+  position: relative;
+  margin-top: -2.5rem;
+  z-index: 2;
+}
+
+.lp-datos .row {
+  background: var(--white);
+  border-radius: 1rem;
+  box-shadow: 0 1rem 2rem rgba(10, 52, 102, 0.12);
+  overflow: hidden;
+}
+
+.lp-dato {
+  padding: 1.5rem 1rem;
+  text-align: center;
+  border-right: 1px solid var(--color-ESAP_light-2);
+}
+
+.lp-dato:last-child {
+  border-right: 0;
+}
+
+.lp-dato strong {
+  display: block;
+  font-family: var(--nunito);
+  font-weight: 900;
+  font-size: 2rem;
+  line-height: 1.1;
+  color: var(--color-ESAP_primary);
+}
+
+.lp-dato span {
+  font-size: .95rem;
+  color: var(--color-neutro_dark-gray);
+}
+
+@media (max-width: 575.98px) {
+  .lp-dato {
+    border-right: 0;
+    border-bottom: 1px solid var(--color-ESAP_light-2);
+  }
+}
+
+/* ---------- Pasos sobre una línea ---------- */
+.lp-pasos {
+  position: relative;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1.5rem;
+}
+
+.lp-pasos::before {
+  content: "";
+  position: absolute;
+  top: 2.5rem;
+  left: 12.5%;
+  right: 12.5%;
+  border-top: 3px dashed var(--color-ESAP_light-1);
+}
+
+.lp-pasos li {
+  position: relative;
+  text-align: center;
+}
+
+.lp-paso_icono {
+  width: 5rem;
+  height: 5rem;
+  margin: 0 auto 1rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-menta);
+  box-shadow: 0 0 0 8px var(--white);
+}
+
+.fondo-claro .lp-paso_icono {
+  box-shadow: 0 0 0 8px var(--color-ESAP_background);
+}
+
+.lp-paso_icono .material-symbols-rounded {
+  font-size: 2.3rem;
+  color: var(--color-ESAP_dark);
+}
+
+.lp-pasos h3 {
+  font-size: 1.2rem;
+  margin-bottom: .35rem;
+}
+
+.lp-pasos p {
+  font-size: .95rem;
+  margin: 0;
+}
+
+/* ---------- Para quién ---------- */
+.lp-perfil {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: 100%;
+  padding: 1.25rem;
+  border-radius: 1rem;
+  background: var(--white);
+  border: 1px solid var(--color-ESAP_light-2);
+}
+
+.lp-perfil_icono {
+  flex: 0 0 4rem;
+  width: 4rem;
+  height: 4rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-ESAP_light-2);
+}
+
+.lp-perfil_icono .material-symbols-rounded {
+  font-size: 2rem;
+  color: var(--color-ESAP_primary);
+}
+
+.lp-perfil h3 {
+  font-size: 1.1rem;
+  margin: 0 0 .2rem;
+}
+
+.lp-perfil p {
+  font-size: .9rem;
+  margin: 0;
+}
+
+/* ---------- Franja de ayuda ---------- */
+.lp-cta {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(120deg, #0B2D46 0%, #0E5060 100%);
+  border-radius: 1.5rem;
+  padding: 2.5rem;
+}
+
+.lp-cta h2,
+.lp-cta p {
+  color: var(--white);
+}
+
+.lp-cta_figura {
+  width: 9rem;
+  height: 9rem;
+  margin: 0 auto;
+  border-radius: 46% 54% 38% 62% / 52% 40% 60% 48%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-menta);
+}
+
+.lp-cta_figura .material-symbols-rounded {
+  font-size: 4.5rem;
+  color: var(--color-ESAP_dark);
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 767.98px) {
+  .lp-pasos {
+    grid-template-columns: 1fr;
+  }
+
+  .lp-pasos::before {
+    top: 2.5rem;
+    bottom: 2.5rem;
+    left: 2.5rem;
+    right: auto;
+    border-top: 0;
+    border-left: 3px dashed var(--color-ESAP_light-1);
+  }
+
+  .lp-pasos li {
+    display: grid;
+    grid-template-columns: 5rem 1fr;
+    column-gap: 1rem;
+    text-align: left;
+    align-items: center;
+  }
+
+  .lp-paso_icono {
+    grid-row: span 2;
+    margin: 0;
+  }
+
+  .lp-form {
+    padding: 1.5rem 1.1rem;
+  }
+
+  .lp-cta {
+    padding: 2rem 1.25rem;
+    text-align: center;
+  }
+}
+
+
+/* ---------- Menú invertido sobre la foto del hero ---------- */
+.encabezado-cursos {
+  margin-bottom: 0;
+}
+
+nav.navbar-curso {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background-color: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+/* El contenedor interno del menú también lleva .navbar-curso: sin fondo blanco */
+.navbar-collapse.navbar-curso {
+  background-color: transparent;
+}
+
+.lp-hero {
+  padding-top: 7rem !important;
+}
+
+.navbar-curso ul li.nav-item a,
+.navbar-curso ul li.nav-item a.active:hover {
+  color: rgba(255, 255, 255, 0.85);
+  background-color: transparent;
+  border-bottom: 2px solid transparent;
+}
+
+.navbar-curso ul li.nav-item a:hover,
+.navbar-curso ul li.nav-item a:focus,
+.navbar-curso ul li.nav-item a.active {
+  color: var(--white) !important;
+  background-color: transparent;
+  border-bottom: 2px solid var(--color-menta);
+}
+
+/* Al bajar, el menú queda fijo con fondo grafito */
+nav.navbar-curso.navbar-fixed {
+  position: fixed;
+  background-color: #161E2C;
+  box-shadow: 0 .5rem 1rem rgba(0, 0, 0, .3);
+}
+
+.navbar-curso .navbar-toggler {
+  background-color: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  margin-top: .5rem;
+}
+
+.navbar-curso .navbar-toggler:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  border-color: var(--white);
+}
+
+@media (max-width: 767.98px) {
+  .navbar-curso .navbar-collapse.show,
+  .navbar-curso .navbar-collapse.collapsing {
+    background-color: #161E2C;
+    border-radius: 1rem;
+    margin-top: .5rem;
+  }
+
+  .lp-hero {
+    padding-top: 6rem !important;
+  }
+}

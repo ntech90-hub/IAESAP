@@ -56,12 +56,21 @@ export interface MessageRecord {
   createdAt: string;
 }
 
+export interface WorkspaceRecord {
+  id: string;
+  slug: string;
+  name: string;
+  description?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DocumentRecord {
   id: string;
   name: string;
   originalFilename: string;
   mimeType: string;
-  sourceKind?: 'pdf' | 'docx' | 'md' | 'txt' | 'reference';
+  sourceKind?: 'pdf' | 'docx' | 'doc' | 'xlsx' | 'md' | 'txt' | 'reference';
   citationReference?: string | null;
   fileSizeBytes: number;
   checksumSha256: string;
@@ -71,6 +80,10 @@ export interface DocumentRecord {
   uploadedBy: string;
   uploadedByName?: string;
   indexedAt: string | null;
+  anythingLLMDocPath?: string | null;
+  anythingLLMSyncedAt?: string | null;
+  anythingLLMSyncError?: string | null;
+  workspaceId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -107,4 +120,5 @@ export interface StoreData {
   documents: DocumentRecord[];
   chunks: DocumentChunkRecord[];
   auditLogs: AuditLogRecord[];
+  workspaces: WorkspaceRecord[];
 }

@@ -21,17 +21,21 @@ import {
 } from './server/auth.ts';
 import {
   adminLoginSchema,
+  assignDocumentsSchema,
   chatMessageSchema,
+  createWorkspaceSchema,
   registrationSchema,
   sanitizeTextInput,
 } from './server/validators.ts';
 import {
   chunkExtractedPages,
-  embedTextsWithOllama,
+  embedTextsWithAnythingLLM,
   extractTextFromBuffer,
   retrieveRelevantChunks,
 } from './server/rag.ts';
 import { streamRagAnswer } from './server/ollama.ts';
+import { createAnythingLLMWorkspace, syncDocumentsToAnythingLLM } from './server/anythingllm.ts';
+import type { DocumentRecord } from './server/types.ts';
 
 const ALLOWED_EXTENSIONS = new Set(['.pdf', '.docx', '.md', '.txt']);
 
@@ -47,6 +51,57 @@ const upload = multer({
     cb(null, true);
   },
 });
+
+const bibliographyUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: config.uploadMaxBytes },
+  fileFilter: (_req, file, cb) => {
+    if (path.extname(file.originalname).toLowerCase() !== '.csv') {
+      cb(new Error('Formato no permitido. Solo se acepta un archivo CSV.'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (inQuotes) {
+      if (char === '"' && text[i + 1] === '"') {
+        field += '"';
+        i += 1;
+      } else if (char === '"') {
+        inQuotes = false;
+      } else {
+        field += char;
+      }
+    } else if (char === '"') {
+      inQuotes = true;
+    } else if (char === ',') {
+      row.push(field);
+      field = '';
+    } else if (char === '\n') {
+      row.push(field);
+      field = '';
+      rows.push(row);
+      row = [];
+    } else if (char !== '\r') {
+      field += char;
+    }
+  }
+
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
 
 async function startServer() {
   const app = express();
@@ -144,36 +199,6 @@ async function startServer() {
     });
   });
 
-  // Acceso rápido de simulación (crea/reutiliza perfil demo ESAP para explorar el cuaderno)
-  app.post('/api/auth/demo', (req, res) => {
-    const ip = getClientIp(req);
-    const { user, reused } = store.upsertUserByDocument({
-      fullName: 'Usuario Simulación ESAP',
-      documentType: 'CC',
-      documentNumber: '9999999999',
-      entity: 'Escuela Superior de Administración Pública (ESAP)',
-      position: 'Perfil de demostración',
-      consentAcceptedAt: new Date().toISOString(),
-      consentIp: ip,
-      consentVersion: config.consentVersion,
-    });
-
-    const conversation = store.createConversation(user.id, 'Simulación de consulta documental');
-    const token = signToken({
-      sub: user.id,
-      kind: 'user',
-      name: user.fullName,
-    });
-
-    setSessionCookie(res, 'cd_user_session', token, 1000 * 60 * 60 * 12);
-    res.status(reused ? 200 : 201).json({
-      user,
-      reused,
-      conversation,
-      token,
-    });
-  });
-
   app.get('/api/auth/me', requireUser, (req: AuthedRequest, res) => {
     const user = store.findUserById(req.session!.sub);
     if (!user) {
@@ -187,6 +212,129 @@ async function startServer() {
   app.post('/api/auth/logout', (_req, res) => {
     clearSessionCookie(res, 'cd_user_session');
     res.json({ ok: true });
+  });
+
+  // --- ADMIN ROUTES ---
+
+  app.get('/api/admin/workspaces', requireAdmin, (_req, res) => {
+    const workspaces = store.listWorkspaces();
+    const documents = store.listDocuments();
+    res.json({
+      workspaces: workspaces.map((workspace) => ({
+        ...workspace,
+        documentCount: documents.filter((document) => document.workspaceId === workspace.id).length,
+      })),
+    });
+  });
+
+  app.post('/api/admin/workspace', requireAdmin, async (req: AuthedRequest, res) => {
+    const parsed = createWorkspaceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Datos inválidos', fieldErrors: parsed.error.flatten().fieldErrors });
+      return;
+    }
+
+    const { name, description } = parsed.data;
+    const localName = name.toLocaleLowerCase('es');
+    if (store.listWorkspaces().some((workspace) => workspace.name.toLocaleLowerCase('es') === localName)) {
+      res.status(409).json({ error: 'Ya existe un workspace con este nombre.' });
+      return;
+    }
+
+    try {
+      const anythingLLMWorkspace = await createAnythingLLMWorkspace(name);
+      if (store.listWorkspaces().some((workspace) => workspace.slug === anythingLLMWorkspace.slug)) {
+        res.status(409).json({ error: 'AnythingLLM ya tiene registrado un workspace con ese identificador.' });
+        return;
+      }
+      const workspace = store.createWorkspace({
+        name,
+        description,
+        slug: anythingLLMWorkspace.slug,
+      });
+
+      store.addAuditLog({
+        adminId: req.session!.sub,
+        adminEmail: req.session!.email ?? null,
+        action: 'CREATE_WORKSPACE',
+        targetType: 'workspace',
+        targetId: workspace.id,
+        metadata: { name },
+        ipAddress: getClientIp(req),
+      });
+
+      res.status(201).json({ workspace: { ...workspace, documentCount: 0 } });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'No fue posible crear el workspace.';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  app.post('/api/admin/workspaces/:id/documents', requireAdmin, async (req: AuthedRequest, res) => {
+    const { id } = req.params;
+    const parsed = assignDocumentsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Datos inválidos', fieldErrors: parsed.error.flatten().fieldErrors });
+      return;
+    }
+
+    const { documentIds } = parsed.data;
+    const workspace = store.findWorkspaceById(id);
+    if (!workspace) {
+      res.status(404).json({ error: 'Workspace no encontrado.' });
+      return;
+    }
+
+    const documents = documentIds.map((documentId) => store.findDocumentById(documentId));
+    const missingIds = documentIds.filter((_, index) => !documents[index]);
+    if (missingIds.length > 0) {
+      res.status(404).json({ error: 'Uno o más documentos no existen.', documentIds: missingIds });
+      return;
+    }
+
+    const foundDocuments = documents.filter(
+      (document): document is DocumentRecord => document !== undefined,
+    );
+    const notReady = foundDocuments.filter((document) => document.status !== 'ready');
+    if (notReady.length > 0) {
+      res.status(409).json({
+        error: 'Solo se pueden asignar documentos procesados e indexados localmente.',
+        documentIds: notReady.map((document) => document.id),
+      });
+      return;
+    }
+
+    const assignedElsewhere = foundDocuments.filter(
+      (document) => document.workspaceId && document.workspaceId !== id,
+    );
+    if (assignedElsewhere.length > 0) {
+      res.status(409).json({
+        error: 'Uno o más documentos ya pertenecen a otro workspace.',
+        documentIds: assignedElsewhere.map((document) => document.id),
+      });
+      return;
+    }
+
+    if (!store.assignDocumentsToWorkspace(documentIds, id)) {
+      res.status(409).json({ error: 'No se pudieron asignar los documentos al workspace.' });
+      return;
+    }
+
+    const sync = await syncDocumentsToAnythingLLM(
+      foundDocuments,
+      workspace.slug,
+    );
+    store.addAuditLog({
+      adminId: req.session!.sub,
+      adminEmail: req.session!.email ?? null,
+      action: 'DOCUMENTS_ASSIGNED_TO_WORKSPACE',
+      targetType: 'workspace',
+      targetId: workspace.id,
+      metadata: { documentIds, synced: sync.synced, failed: sync.failed },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ workspace, assignedIds: documentIds, sync });
   });
 
   // Documentos visibles (solo lectura de nombres/estado/referencia para contexto del funcionario)
@@ -205,6 +353,7 @@ async function startServer() {
         chunkCount: d.chunkCount,
         indexedAt: d.indexedAt,
         uploadedBy: d.uploadedBy,
+        anythingLLMSyncError: d.anythingLLMSyncError ?? null,
       }));
     res.json({ documents: docs });
   });
@@ -293,7 +442,7 @@ async function startServer() {
       }
 
       const chunks = chunkExtractedPages(pages);
-      const embeddings = await embedTextsWithOllama(chunks.map((c) => c.content));
+      const embeddings = await embedTextsWithAnythingLLM(chunks.map((c) => c.content));
       const enrichedChunks = chunks.map((c, idx) => ({
         ...c,
         embedding: embeddings?.[idx],
@@ -305,6 +454,7 @@ async function startServer() {
         chunkCount: enrichedChunks.length,
         indexedAt: new Date().toISOString(),
       });
+      const sync = await syncDocumentsToAnythingLLM([updated!]);
 
       res.status(201).json({
         document: {
@@ -318,7 +468,11 @@ async function startServer() {
           chunkCount: updated!.chunkCount,
           indexedAt: updated!.indexedAt,
           uploadedBy: updated!.uploadedBy,
+          anythingLLMDocPath: updated!.anythingLLMDocPath,
+          anythingLLMSyncedAt: updated!.anythingLLMSyncedAt,
+          anythingLLMSyncError: updated!.anythingLLMSyncError,
         },
+        sync,
       });
     } catch (err) {
       console.error('[sources/upload] Error indexando fuente:', err);
@@ -381,7 +535,7 @@ async function startServer() {
     try {
       const pages = [{ page: 1, section: 'Referencia bibliográfica', text: safeContent }];
       const chunks = chunkExtractedPages(pages);
-      const embeddings = await embedTextsWithOllama(chunks.map((c) => c.content));
+      const embeddings = await embedTextsWithAnythingLLM(chunks.map((c) => c.content));
       const enrichedChunks = chunks.map((c, idx) => ({
         ...c,
         embedding: embeddings?.[idx],
@@ -393,6 +547,7 @@ async function startServer() {
         chunkCount: enrichedChunks.length,
         indexedAt: new Date().toISOString(),
       });
+      const sync = await syncDocumentsToAnythingLLM([updated!]);
 
       res.status(201).json({
         document: {
@@ -406,7 +561,11 @@ async function startServer() {
           chunkCount: updated!.chunkCount,
           indexedAt: updated!.indexedAt,
           uploadedBy: updated!.uploadedBy,
+          anythingLLMDocPath: updated!.anythingLLMDocPath,
+          anythingLLMSyncedAt: updated!.anythingLLMSyncedAt,
+          anythingLLMSyncError: updated!.anythingLLMSyncError,
         },
+        sync,
       });
     } catch (err) {
       console.error('[sources/reference] Error indexando referencia:', err);
@@ -476,9 +635,19 @@ async function startServer() {
     }
 
     const question = sanitizeTextInput(parsed.data.content);
-    const documentIds = Array.isArray(req.body?.documentIds)
+    const documentIds: string[] | undefined = Array.isArray(req.body?.documentIds)
       ? req.body.documentIds.filter((id: unknown): id is string => typeof id === 'string')
       : undefined;
+    const readyDocumentIds = new Set(
+      store.listDocuments()
+        .filter((document) => document.status === 'ready')
+        .map((document) => document.id),
+    );
+    const hasLocalSources =
+      documentIds === undefined
+        ? readyDocumentIds.size > 0
+        : documentIds.some((id) => readyDocumentIds.has(id));
+    const hasWorkspaceSources = Boolean(config.anythingLLM.baseUrl && config.anythingLLM.apiKey);
     const history = store.listMessagesByConversation(convo.id);
 
     // Guardar mensaje del usuario inmediatamente
@@ -511,12 +680,12 @@ async function startServer() {
 
     sendEvent('userMessage', { message: userMessage });
 
-    if (documentIds && documentIds.length === 0) {
+    if (!hasLocalSources && !hasWorkspaceSources) {
       const assistantMessage = store.addMessage({
         conversationId: convo.id,
         role: 'assistant',
         content:
-          'No hay fuentes seleccionadas en este momento. Activa al menos un archivo PDF o una referencia bibliográfica en el panel izquierdo **Fuentes** para que pueda responder con base en ella.',
+          'No hay fuentes disponibles para consultar. Agrega una fuente local o configura el workspace de AnythingLLM.',
         sources: [],
       });
       sendEvent('done', { message: assistantMessage });
@@ -524,7 +693,11 @@ async function startServer() {
       return;
     }
 
-    sendEvent('status', { message: 'Consultando las fuentes seleccionadas...' });
+    sendEvent('status', {
+      message: hasLocalSources
+        ? 'Consultando el workspace de AnythingLLM y las fuentes locales seleccionadas...'
+        : 'Consultando las fuentes del workspace de AnythingLLM...',
+    });
 
     try {
       const sources = await retrieveRelevantChunks(question, 6, documentIds);
@@ -638,6 +811,53 @@ async function startServer() {
     res.json({ documents: store.listDocuments() });
   });
 
+  app.post('/api/admin/documents/sync-anythingllm', requireAdmin, async (req: AuthedRequest, res) => {
+    const documents = store.listDocuments().filter((document) => document.status === 'ready');
+    const groups = new Map<string, DocumentRecord[]>();
+    const invalidWorkspaceDocuments: DocumentRecord[] = [];
+    for (const document of documents) {
+      const workspace = document.workspaceId ? store.findWorkspaceById(document.workspaceId) : undefined;
+      if (document.workspaceId && !workspace) {
+        invalidWorkspaceDocuments.push(document);
+        store.updateDocument(document.id, {
+          anythingLLMSyncError: 'El workspace asignado ya no existe en el almacenamiento local.',
+        });
+        continue;
+      }
+      const slug = workspace?.slug ?? config.anythingLLM.chatModel;
+      const group = groups.get(slug) ?? [];
+      group.push(document);
+      groups.set(slug, group);
+    }
+
+    const results = await Promise.all(
+      [...groups.entries()].map(([slug, group]) => syncDocumentsToAnythingLLM(group, slug)),
+    );
+    const sync = {
+      total: documents.length,
+      synced: results.reduce((total, result) => total + result.synced, 0),
+      failed: results.reduce((total, result) => total + result.failed, 0) + invalidWorkspaceDocuments.length,
+      errors: [
+        ...results.flatMap((result) => result.errors),
+        ...invalidWorkspaceDocuments.map((document) => ({
+          documentId: document.id,
+          name: document.name,
+          error: 'El workspace asignado ya no existe en el almacenamiento local.',
+        })),
+      ],
+    };
+    store.addAuditLog({
+      adminId: req.session!.sub,
+      adminEmail: req.session!.email ?? null,
+      action: 'DOCUMENTS_SYNCED_TO_ANYTHINGLLM',
+      targetType: 'workspace',
+      targetId: config.anythingLLM.chatModel,
+      metadata: { total: sync.total, synced: sync.synced, failed: sync.failed },
+      ipAddress: getClientIp(req),
+    });
+    res.json({ sync });
+  });
+
   app.post('/api/admin/documents', requireAdmin, upload.single('file'), async (req: AuthedRequest, res) => {
     const file = req.file;
     if (!file) {
@@ -684,7 +904,7 @@ async function startServer() {
       }
 
       const chunks = chunkExtractedPages(pages);
-      const embeddings = await embedTextsWithOllama(chunks.map((c) => c.content));
+      const embeddings = await embedTextsWithAnythingLLM(chunks.map((c) => c.content));
       const enrichedChunks = chunks.map((c, idx) => ({
         ...c,
         embedding: embeddings?.[idx],
@@ -696,6 +916,7 @@ async function startServer() {
         chunkCount: enrichedChunks.length,
         indexedAt: new Date().toISOString(),
       });
+      const sync = await syncDocumentsToAnythingLLM([updated!]);
 
       store.addAuditLog({
         adminId: req.session!.sub,
@@ -703,11 +924,11 @@ async function startServer() {
         action: 'DOCUMENT_UPLOADED',
         targetType: 'document',
         targetId: doc.id,
-        metadata: { name: doc.name, chunks: enrichedChunks.length },
+        metadata: { name: doc.name, chunks: enrichedChunks.length, anythingLLMSynced: sync.failed === 0 },
         ipAddress: getClientIp(req),
       });
 
-      res.status(201).json({ document: updated });
+      res.status(201).json({ document: updated, sync });
     } catch (err) {
       console.error('[documents/upload] Error indexando:', err);
       const updated = store.updateDocument(doc.id, {
@@ -717,6 +938,141 @@ async function startServer() {
       res.status(500).json({ error: updated?.errorMessage, document: updated });
     }
   });
+
+  app.post(
+    '/api/admin/bibliography/import',
+    requireAdmin,
+    bibliographyUpload.single('file'),
+    async (req: AuthedRequest, res) => {
+      const file = req.file;
+      if (!file) {
+        res.status(400).json({ error: 'Selecciona un archivo CSV válido.' });
+        return;
+      }
+
+      const text = file.buffer.toString('utf8').replace(/^\uFEFF/, '');
+      const rows = parseCsvRows(text);
+      if (rows.length < 2) {
+        res.status(400).json({ error: 'El CSV no contiene referencias bibliográficas.' });
+        return;
+      }
+
+      const headers = rows[0].map((header) => header.trim());
+      const columnIndex = (name: string) => headers.findIndex((header) => header === name);
+      const referenceIndex = columnIndex('Referencia / Documento');
+      const entityIndex = columnIndex('Entidad / Fuente');
+      const summaryIndex = columnIndex('Resumen (máx. 150 caracteres)');
+      const urlIndex = columnIndex('Ruta Oficial (URL)');
+
+      if ([referenceIndex, entityIndex, summaryIndex, urlIndex].some((index) => index < 0)) {
+        res.status(400).json({
+          error:
+            'El CSV debe contener las columnas: Referencia / Documento, Entidad / Fuente, Resumen (máx. 150 caracteres) y Ruta Oficial (URL).',
+        });
+        return;
+      }
+
+      let imported = 0;
+      let skipped = 0;
+      const importedNames: string[] = [];
+      const documentsToSync: DocumentRecord[] = [];
+
+      for (const values of rows.slice(1)) {
+        if (values.every((value) => !value.trim())) continue;
+
+        const title = (values[referenceIndex] ?? '').trim();
+        const entity = (values[entityIndex] ?? '').trim();
+        const summary = (values[summaryIndex] ?? '').trim();
+        const url = (values[urlIndex] ?? '').trim();
+        if (!title || !summary || !url) {
+          skipped += 1;
+          continue;
+        }
+
+        const buffer = Buffer.from(
+          `Referencia: ${title}\nEntidad o fuente: ${entity}\nResumen: ${summary}\nRuta oficial: ${url}`,
+          'utf8',
+        );
+        const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
+        if (store.findDocumentByChecksum(checksum)) {
+          skipped += 1;
+          continue;
+        }
+
+        const slug =
+          title
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+            .slice(0, 48) || 'referencia';
+
+        const citationReference = `${entity}${entity ? '. ' : ''}${title}. Ruta oficial: ${url}`;
+        const doc = store.createDocument({
+          name: title,
+          originalFilename: `${slug}.txt`,
+          mimeType: 'text/plain',
+          sourceKind: 'reference',
+          citationReference,
+          fileSizeBytes: buffer.length,
+          checksumSha256: checksum,
+          status: 'processing',
+          errorMessage: null,
+          chunkCount: 0,
+          uploadedBy: req.session!.sub,
+          indexedAt: null,
+        });
+
+        try {
+          const chunks = chunkExtractedPages([
+            {
+              page: 1,
+              section: 'Bibliografía',
+              text: `Referencia: ${title}\nEntidad o fuente: ${entity}\nResumen: ${summary}\nRuta oficial: ${url}`,
+            },
+          ]);
+          const embeddings = await embedTextsWithAnythingLLM(chunks.map((chunk) => chunk.content));
+          const enrichedChunks = chunks.map((chunk, index) => ({
+            ...chunk,
+            embedding: embeddings?.[index],
+          }));
+          store.replaceChunksForDocument(doc.id, enrichedChunks);
+          const updated = store.updateDocument(doc.id, {
+            status: 'ready',
+            chunkCount: enrichedChunks.length,
+            indexedAt: new Date().toISOString(),
+          });
+          if (updated) documentsToSync.push(updated);
+          imported += 1;
+          importedNames.push(title);
+        } catch (err) {
+          console.error('[bibliography/import] Error indexando referencia:', err);
+          store.deleteDocument(doc.id);
+          skipped += 1;
+        }
+      }
+
+      const sync = await syncDocumentsToAnythingLLM(documentsToSync);
+      store.addAuditLog({
+        adminId: req.session!.sub,
+        adminEmail: req.session!.email ?? null,
+        action: 'BIBLIOGRAPHY_IMPORTED',
+        targetType: 'bibliography',
+        targetId: null,
+        metadata: {
+          imported,
+          skipped,
+          fileName: file.originalname,
+          anythingLLMSynced: sync.synced,
+          anythingLLMSyncFailed: sync.failed,
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      res.status(201).json({ imported, skipped, names: importedNames, sync });
+    },
+  );
 
   app.delete('/api/admin/documents/:id', requireAdmin, (req: AuthedRequest, res) => {
     const doc = store.findDocumentById(req.params.id);
@@ -833,7 +1189,7 @@ async function startServer() {
   app.listen(config.port, '0.0.0.0', () => {
     console.log(
       `[consulta-documental] Servidor activo en http://localhost:${config.port} (modo: ${
-        config.ollama.baseUrl ? 'Ollama local' : 'Preview híbrido'
+        config.anythingLLM.baseUrl ? 'AnythingLLM' : 'Preview híbrido'
       })`,
     );
   });

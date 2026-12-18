@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, BookOpen, FileText, BookMarked, ArrowLeft } from 'lucide-react';
+import { X, BookOpen, FileText, BookMarked } from 'lucide-react';
 import { api } from '../services/api';
 import type { DocumentChunkItem, ReadyDocument, SourceCitation } from '../types';
 
@@ -10,16 +10,12 @@ export type ViewerTarget =
 
 interface SourceViewerPanelProps {
   target: ViewerTarget;
-  documents: ReadyDocument[];
-  selectedDocIds: string[];
   onClose: () => void;
   onInspectDocument: (documentId: string, documentName: string) => void;
 }
 
 export function SourceViewerPanel({
   target,
-  documents,
-  selectedDocIds,
   onClose,
   onInspectDocument,
 }: SourceViewerPanelProps) {
@@ -60,30 +56,16 @@ export function SourceViewerPanel({
     };
   }, [target]);
 
-  const activeDocs = documents.filter((d) => selectedDocIds.includes(d.id));
-
-  // En escritorio (lg+) siempre permanece visible como tercera columna estilo NotebookLM;
-  // en móvil se abre únicamente cuando hay una cita o documento seleccionado.
-  const visibilityClass = target ? 'fixed inset-y-0 right-0 z-40 flex' : 'hidden lg:flex';
+  if (!target) return null;
 
   return (
     <aside
-      aria-label="Referencias bibliográficas y visor de citas"
-      className={`${visibilityClass} w-full max-w-md flex-col border-l border-[#D8E0EA] bg-white shadow-xl lg:static lg:w-88 lg:max-w-none lg:shadow-none xl:w-96 dark:border-slate-800 dark:bg-[#0F2038]`}
+      aria-label="Visor de fuente"
+      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-[#D8E0EA] bg-white shadow-xl lg:static lg:w-96 lg:max-w-none lg:shadow-none dark:border-slate-800 dark:bg-[#0F2038]"
     >
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#D8E0EA] px-5 dark:border-slate-800">
         <div className="flex min-w-0 items-center gap-2">
-          {target ? (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Volver a referencias bibliográficas"
-              className="rounded-md p-1 text-[#808080] hover:bg-slate-100 hover:text-[#0F62AC] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-          ) : null}
-          {target?.kind === 'citation' ? (
+          {target.kind === 'citation' ? (
             <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-[#0F62AC] px-1.5 text-xs font-bold text-white tabular-nums">
               {target.index}
             </span>
@@ -91,75 +73,24 @@ export function SourceViewerPanel({
             <BookOpen className="h-4 w-4 shrink-0 text-[#0F62AC] dark:text-[#69D4FF]" />
           )}
           <h2 className="truncate text-sm font-bold text-[#002E6D] dark:text-white">
-            {target?.kind === 'citation'
-              ? 'Cita verificada'
-              : target?.kind === 'document'
-                ? 'Guía de la fuente'
-                : 'Referencias activas'}
+            {target.kind === 'citation' ? 'Cita verificada' : 'Guía de la fuente'}
           </h2>
         </div>
-
-        {target && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar visor de fuente"
-            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#333333] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Cerrar visor de fuente"
+          className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#333333] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-5">
-        {!target ? (
-          <div className="space-y-4">
-            <p className="text-xs leading-relaxed text-[#808080] dark:text-slate-400">
-              La IA se apoya únicamente en las{' '}
-              <span className="font-semibold text-[#002E6D] tabular-nums dark:text-slate-200">
-                {activeDocs.length}
-              </span>{' '}
-              fuentes seleccionadas. Haz clic en cualquier cita numérica{' '}
-              <span className="font-bold text-[#0F62AC] dark:text-[#69D4FF]">[1]</span> del chat o
-              en una referencia para leer su extracto literal.
-            </p>
-
-            {activeDocs.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-[#CCCCCC] p-4 text-center text-xs text-[#808080] dark:border-slate-700 dark:text-slate-400">
-                No hay referencias activas. Marca al menos una casilla en el panel{' '}
-                <strong className="font-semibold text-[#002E6D] dark:text-slate-200">Fuentes</strong>.
-              </div>
-            ) : (
-              <ol className="divide-y divide-[#D8E0EA] dark:divide-slate-800">
-                {activeDocs.map((doc, idx) => (
-                  <li key={doc.id} className="py-3.5 first:pt-1">
-                    <button
-                      type="button"
-                      onClick={() => onInspectDocument(doc.id, doc.name)}
-                      className="w-full text-left group"
-                    >
-                      <p className="text-xs font-bold leading-snug text-[#002E6D] group-hover:text-[#0F62AC] group-hover:underline dark:text-slate-100 dark:group-hover:text-[#69D4FF]">
-                        <span className="mr-1.5 font-mono text-[11px] text-[#0F62AC] tabular-nums dark:text-[#69D4FF]">
-                          [{idx + 1}]
-                        </span>
-                        {doc.name}
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-[#808080] dark:text-slate-400">
-                        {doc.citationReference || doc.originalFilename}
-                      </p>
-                      <p className="mt-1 text-[10px] font-medium text-[#808080] tabular-nums dark:text-slate-500">
-                        {(doc.sourceKind ?? 'doc').toUpperCase()} · {doc.chunkCount} fragmentos
-                      </p>
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
-        ) : target.kind === 'citation' ? (
+        {target.kind === 'citation' ? (
           <div className="space-y-4">
             <div>
-              <p className="text-xs font-semibold text-[#0F62AC] dark:text-[#69D4FF]">
+              <p className="text-xs font-semibold tracking-wide text-[#0F62AC] uppercase dark:text-[#69D4FF]">
                 Documento fuente
               </p>
               <h3 className="mt-1 text-base font-bold leading-snug text-[#002E6D] dark:text-white">

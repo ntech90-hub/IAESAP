@@ -1,0 +1,146 @@
+// Carga centralizada del layout común (header, menú de navegación y footer).
+//
+// Las partes que cambian por curso/tema se editan en layout.json:
+//   - logoEsap / logoApt (src y alt)
+//   - tituloCurso
+//   - mostrarTexturaArea (true/false para incluir la textura del área)
+//   - footer.textoEntidad
+//   - navegacion.presentacion / .contenido / .bibliografia (texto, url y "mostrar")
+//
+// Cada página coloca los marcadores donde quiere el bloque:
+//   <div data-layout-header></div>   -> encabezado con logos y título
+//   <div data-layout-nav></div>      -> menú principal (solo páginas internas)
+//   <div data-layout-footer></div>   -> pie de página (el modal de créditos lo
+//                                       completa js/loadcreditos.js)
+//
+// Al terminar, dispara el evento "layout:ready" para que el resto de scripts
+// (menú, créditos, navbar fija) se inicialicen sobre el DOM ya inyectado.
+
+async function loadLayout() {
+    let config = {};
+    try {
+        const response = await fetch("estructura/layout.json");
+        if (!response.ok) {
+            throw new Error(`Error fetching layout: ${response.statusText}`);
+        }
+        config = await response.json();
+    } catch (error) {
+        console.error("Error loading layout.json:", error);
+    }
+
+    // Solo las páginas que centralizan el encabezado adoptan también el título
+    // centralizado (excluye ejemplos con encabezado propio como territorio/generalidades).
+    const managed = !!document.querySelector("[data-layout-header]");
+
+    renderHeader(config);
+    renderNav(config);
+    renderFooter(config);
+    if (managed) renderTitle(config);
+
+    document.dispatchEvent(new Event("layout:ready"));
+}
+
+// Construye el <title> como "<nombre de la pantalla> | <tituloCurso>".
+// El nombre de la pantalla se mantiene en el <title> de cada página (no cambia
+// por curso); el nombre del curso se centraliza aquí.
+function renderTitle(config) {
+    const curso = config.tituloCurso || "";
+    if (!curso) return;
+
+    const separador = config.tituloSeparador || " | ";
+    const titleEl = document.querySelector("title");
+    const base = titleEl ? titleEl.textContent.trim() : "";
+
+    document.title = (base && base.toLowerCase() !== curso.toLowerCase())
+        ? base + separador + curso
+        : curso;
+}
+
+function renderHeader(config) {
+    const host = document.querySelector("[data-layout-header]");
+    if (!host) return;
+
+    const logoEsap = config.logoEsap || {};
+    const logoApt = config.logoApt || {};
+    const titulo = config.tituloCurso || "";
+    const mostrarTextura = config.mostrarTexturaArea !== false;
+
+    host.outerHTML = `
+        <header class="encabezado-cursos">
+            <div class="container-fluid">
+                <div class="row">
+                    <div class="col-xs-12 col-sm-12 col-md-6 logos-reda">
+                        <figure class="logo-esap">
+                            <img class="img-fluid" src="${logoEsap.src || ""}" alt="${logoEsap.alt || ""}">
+                        </figure>
+                        ${logoApt.src ? `<figure>
+                            <img class="img-fluid" src="${logoApt.src}" alt="${logoApt.alt || ""}">
+                        </figure>` : ""}
+                    </div>
+                    <div class="col-xs-12 col-sm-12 col-md-6 txt_hd-ft">
+                        <span class="nombre-curso">${titulo}</span>
+                    </div>
+                </div>
+            </div>
+            ${mostrarTextura ? '<div class="textura-area"></div>' : ""}
+        </header>`;
+}
+
+function renderNav(config) {
+    const host = document.querySelector("[data-layout-nav]");
+    if (!host) return;
+
+    const nav = config.navegacion || {};
+    const pres = nav.presentacion || {};
+    const cont = nav.contenido || {};
+    const bib = nav.bibliografia || {};
+
+    const bibliografiaHtml = bib.mostrar === false ? "" : `
+                        <li class="nav-item">
+                            <a class="nav-link" href="${bib.url || ""}">${bib.texto || "Bibliografía"}</a>
+                        </li>`;
+
+    host.outerHTML = `
+        <nav class="navbar navbar-expand-sm navbar-curso" aria-label="Menú principal del curso">
+            <div class="container-fluid">
+                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarContent"
+                    aria-controls="navbarContent" aria-expanded="false" aria-label="Toggle navigation">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
+                <div class="collapse navbar-collapse justify-content-center navbar-curso" id="navbarContent">
+                    <ul class="navbar-nav justify-content-center nav">
+                        <li class="nav-item">
+                            <a class="nav-link" aria-current="page" href="${pres.url || ""}">${pres.texto || "Presentación"}</a>
+                        </li>
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle active" data-bs-toggle="dropdown" href="#" role="button"
+                                aria-expanded="false">${cont.texto || "Contenido"}</a>
+                            <ul class="dropdown-menu" id="menu-objects-container"></ul>
+                        </li>${bibliografiaHtml}
+                    </ul>
+                </div>
+            </div>
+        </nav>`;
+}
+
+function renderFooter(config) {
+    const host = document.querySelector("[data-layout-footer]");
+    if (!host) return;
+
+    const footer = config.footer || {};
+    const textoEntidad = footer.textoEntidad || "Escuela Superior de Administración Pública (ESAP)";
+
+    host.outerHTML = `
+        <footer class="pata-cursos">
+            <div class="container-fluid">
+                <div class="row">
+                    <div class="col-xs-12 col-sm-8 col-md-6 txt_hd-ft">
+                        <span>${textoEntidad}</span>
+                    </div>
+                    <div class="col-xs-12 col-sm-4 col-md-6 creditos-curso"></div>
+                </div>
+            </div>
+        </footer>`;
+}
+
+document.addEventListener("DOMContentLoaded", loadLayout);

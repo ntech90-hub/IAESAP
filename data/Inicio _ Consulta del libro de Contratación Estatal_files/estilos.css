@@ -1,0 +1,1157 @@
+@import url('https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Nunito+Sans:ital,opsz,wght@0,6..12,200..1000;1,6..12,200..1000&display=swap');
+
+/* GENERALES INICIO */
+
+:root {
+  --color-ESAP_dark: #0A3466;
+  --color-ESAP_primary: #144A8A;
+  --color-ESAP_light-1: #84A3C9;
+  --color-ESAP_light-2: #D0DFF0;
+  --color-ESAP_background: #F2F7FD;
+  --color-neutro_primary: #2B3135;
+  --color-neutro_dark-gray: #43555F;
+  --color-neutro_gray: #8C9BA4;
+  --color-neutro_light-gray: #BAC5CB;
+  --color-neutro_gray-background: #EEEFEF;
+  --color-fondo_importante: #fffbe4;
+  --color-fondo_instruccion:#F0F8DF;
+  --white: #FFF;
+  --nunito-sans: "Nunito Sans", sans-serif;
+  --nunito: "Nunito", sans-serif;
+}
+
+body {
+  font-family: var(--nunito-sans);
+  font-size: 16px;
+  color: var(--color-neutro_primary);
+  line-height: 1.5;
+}
+
+body.fixed-padding {
+  padding-top: 170px;
+  /* Ajustamos el contenido para evitar superposición del navbar */
+}
+
+/* Encabezados y textos inicio */
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.encabezado-cursos,
+.caption {
+  font-family: var(--nunito);
+}
+
+h1 span.title-bold,
+h1,
+h2,
+h3,
+h3.modal-title,
+h4,
+h5,
+h6 {
+  font-weight: 900;
+}
+
+h1 {
+  font-size: 3.0625rem;
+  /* Equivalente a 49px */
+  color: var(--color-acento-100);
+}
+
+/* h1 span.title-light - Estilo solamente para el home */
+
+h1, p.title-light, .caption {
+  text-align: center;
+}
+
+h1 span.title-bold,
+p.title-light {
+  display: block;
+  width: 100%;
+  line-height: 1;
+}
+
+h2 {
+  font-size: 2.4375rem;
+  /* Equivalente a 39px */
+  color: var(--color-ESAP_primary);
+}
+
+.tab-container_content .tab-content h2,
+.component_tabs .tabs-vertical .tab-content h2,
+.comp_acordeon.h-tabs.tabs .tabs_content h2,
+.comp_acordeon-v.accordion h2.accordion-header,
+.comp_tab-infographic h2,
+.tl-hz_content h2,
+.comp_timeline-vertical h2 {
+  color: var(--color-ESAP_dark);
+  font-size: 1.75rem;
+}
+
+h3 {
+  color: var(--color-ESAP_dark);
+}
+
+h3,
+.modal-body h2,
+.modal-body h3,
+.card-text h2, .caption,
+.tab-content h2 {
+  font-size: 1.9375rem;
+  /* Equivalente a 31px */
+}
+
+.subtitle-light {
+  font-weight: 300;
+}
+
+p {
+  color: var(--color-neutro_primary);
+}
+
+p.small {
+  font-size: 0.85rem;
+  color: var(--color-neutro_dark-gray);
+}
+
+p.text-lg {
+  font-size: 1.5rem;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+p.title-light {
+  font-size: 1.875rem;
+  font-weight: 200;
+  color: var(--color-acento-120);
+  margin-bottom: .25rem !important;
+}
+
+.caption{
+  color: var(--color-acento-120);
+  font-weight: 400;
+}
+
+ul li,
+ol li {
+  margin-bottom: .35rem;
+}
+
+ul li::marker,
+ol li::marker {
+  font-weight: 900;
+  color: var(--color-acento-100);
+}
+
+/* Encabezados y textos fin */
+
+/* Paleta de color inicio */
+
+.paleta-color {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.bg-pri {
+  background-color: var(--color-ESAP_primary);
+}
+
+.bg-pri-120 {
+  background-color: var(--color-ESAP_dark);
+}
+
+.bg-pri-75 {
+  background-color: var(--color-ESAP_light-1);
+}
+
+.bg-pri-45 {
+  background-color: var(--color-ESAP_light-2);
+}
+
+.bg-pri-15,
+.fondo-claro {
+  background-color: var(--color-ESAP_background);
+}
+
+.bg-sec {
+  background-color: var(--color-acento-100);
+}
+
+.bg-sec-120 {
+  background-color: var(--color-acento-120);
+}
+
+.bg-sec-75 {
+  background-color: var(--color-acento-80);
+}
+
+.bg-sec-45 {
+  background-color: var(--color-acento-60);
+}
+
+.bg-sec-15,
+.fondo-lista {
+  background-color: var(--color-acento-20);
+}
+
+.bg-ter {
+  background-color: var(--color-acento-100);
+}
+
+.bg-ter-120 {
+  background-color: var(--ter-color-120);
+}
+
+.bg-ter-75 {
+  background-color: var(--color-acento-80);
+}
+
+.bg-ter-45 {
+  background-color: var(--color-acento-40);
+}
+
+.bg-ter-15,
+.fondo-instruccion {
+  background-color: var(--color-acento-20);
+}
+
+.bg-neutro {
+  background-color: var(--color-neutro_primary);
+}
+
+.bg-neutro-70 {
+  background-color: var(--color-neutro_dark-gray);
+}
+
+.bg-neutro-50 {
+  background-color: var(--color-neutro_light-gray);
+}
+
+.bg-neutro-10 {
+  background-color: var(--color-neutro_gray-background);
+}
+
+.fondo-instruccion {
+  background-color: var(--color-fondo_instruccion);
+}
+
+/* Paleta de color inicio */
+
+/* Fondos inicio */
+
+.fondo-importante {
+  background-color: var(--color-fondo_importante);
+}
+
+.fondo-instruccion,
+.fondo-importante {
+  padding: 1.3rem;
+}
+
+.fondo-claro,
+.fondo-lista {
+  padding: 2.5rem;
+}
+
+.fondo-lista ul {
+  margin-bottom: 0;
+}
+
+.fondo-lista ul li:last-child {
+  margin-bottom: 0;
+}
+
+/* Fondos fin */
+
+/* Enlaces y botones inicio */
+
+a {
+  color: var(--color-ESAP_primary);
+}
+
+a:hover {
+  color: var(--color-ESAP_dark);
+}
+
+button.btn {
+  height: 40px;
+  align-items: center;
+}
+
+button.nav-link:focus-within,
+button:focus,
+button:focus-visible,
+button:focus-within,
+a:focus,
+a:focus-visible,
+a:focus-within {
+  outline-color: var(--color-acento-60) !important;
+  outline-style: groove !important;
+  box-shadow: 0 0 0 .25rem rgba(127, 151, 74, .7) !important;
+}
+
+.btn-primary,
+.btn-outline-primary,
+.btn-secondary,
+.tabs-buttons .nav-item button,
+.tl-hz_btns .nav-button,
+.btn-animado {
+  border-radius: .5rem;
+  padding: .5rem 1.25rem;
+  font-size: 1rem;
+  transition: all 0.3s ease;
+}
+
+.btn-primary:hover,
+.btn-outline-primary:hover,
+.btn-secondary:hover,
+.tabs-buttons .nav-item button:hover,
+.tl-hz_btns .nav-button:hover {
+  font-weight: 800;
+}
+
+.btn-primary.btn-icon,
+.btn-outline-primary.btn-icon,
+.btn-secondary.btn-icon,
+.btn-nav_sec.btn-icon,
+.btn-primary.btn-num,
+.btn-outline-primary.btn-num,
+.btn-secondary.btn-num,
+.btn-nav_sec.btn-num {
+  padding: .5rem .8rem .2rem .8rem;
+  height: 44px;
+}
+
+.btn-primary i,
+.btn-outline-primary i,
+.btn-secondary i,
+.btn-nav_sec i,
+.tl-hz_btns .nav-button i {
+  font-weight: 800;
+  font-size: 1.5rem;
+}
+
+.btn-primary,
+.tabs-buttons .nav-item button.active,
+.tabs-buttons .nav-item button.active:hover,
+.tabs-buttons.tabs-btn-numeros .nav-pills .nav-link.active,
+.tabs-buttons.tabs-btn-numeros .nav-pills .nav-link.active:hover {
+  background-color: var(--color-ESAP_primary);
+  border: 1px solid var(--color-ESAP_light-2);
+  color: var(--white);
+}
+
+.btn-primary:hover, 
+.btn-primary:active,
+.btn-primary:focus {
+  background-color: var(--color-ESAP_dark);
+  border: 1px solid var(--color-ESAP_light-1);
+}
+
+.btn-secondary {
+  background-color: var(--color-acento-100);
+  border: 1px solid var(--color-acento-60);
+  color: var(--white);
+}
+
+.btn-secondary:hover, 
+.btn-secondary:active,
+.btn-secondary:focus {
+  background-color: var(--color-acento-120);
+  border: 1px solid var(--color-acento-80);
+}
+
+.btn-outline-primary,
+.tabs-buttons .nav-item button {
+  background-color: var(--white);
+  border: 1px solid var(--color-ESAP_light-1);
+  color: var(--color-ESAP_primary);
+}
+
+.btn-outline-primary:hover,
+.tabs-buttons .nav-item button:hover {
+  background-color: var(--color-ESAP_background);
+  border: 1px solid var(--color-ESAP_light-2);
+  color: var(--color-ESAP_dark);
+}
+
+.btn-outline-primary:active {
+  background-color: var(--color-ESAP_dark);
+  border-color: var(--color-ESAP_dark);
+  color: var(--white);
+}
+
+/*
+.btn-secondary {
+  background-color: var(--color-acento-100);
+  border: 1px solid var(--color-acento-120);
+  color: var(--white);
+}
+
+.btn-secondary:hover {
+  background-color: var(--color-acento-120);
+  border: 1px solid var(--color-acento-60);
+}
+
+.btn-secondary:active,
+.btn-secondary.active,
+.btn-check:focus+.btn-secondary, .btn-secondary:focus{
+  background-color: var(--color-acento-80);
+  border-color: var(--color-acento-100);
+}
+
+.tabs-buttons .nav-item button.active {
+  background-color: var(--color-ESAP_primary);
+  border: 1px solid var(--color-ESAP_light-1);
+  color: var(--white);
+  font-weight: 800;
+}
+*/
+
+.navegacion-secundaria {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+}
+
+.titlecap-navsecundaria {
+  font-style: italic;
+  font-size: 0.9rem;
+  margin: .5rem 0;
+  display: block;
+  width: 140px;
+  line-height: 1.3;
+}
+
+.navegacion-contenido {
+  margin-top: 2rem;
+  position: relative;
+  padding: 2rem 0;
+}
+
+#prev-scroll,
+#next-scroll {
+  position: absolute;
+  top: 0px;
+}
+
+#prev-scroll {
+  left: 40%;
+}
+
+#next-scroll {
+  right: 40%;
+}
+
+.btn-animado {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background-color: var(--color-acento-100);
+  color: var(--white) !important;
+  text-align: center;
+  cursor: pointer;
+  animation: pulse 2s infinite;
+  text-decoration: none;
+  transition: background-color 0.3s ease, border-color 0.3s ease, transform 0.3s ease;
+}
+
+.btn-animado:hover {
+  background-color: var(--color-acento-120);
+  transform: translateY(-2px);
+}
+
+.btn-animado:active {
+  transform: translateY(2px);
+  /* Movimiento hacia abajo al hacer clic */
+}
+
+@-webkit-keyframes pulse {
+  0% {
+    -webkit-box-shadow: 0 0 0 0 var(--color-acento-60);
+    /* Azul sólido */
+  }
+
+  50% {
+    -webkit-box-shadow: 0 0 0 10px rgba(0, 123, 255, 0);
+    /* Se expande y desaparece */
+  }
+
+  100% {
+    -webkit-box-shadow: 0 0 0 0 rgba(0, 123, 255, 0);
+    /* Vuelve a la inicial */
+  }
+}
+
+@keyframes pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--color-acento-80);
+    /* Azul sólido */
+  }
+
+  50% {
+    box-shadow: 0 0 0 10px rgba(0, 123, 255, 0);
+    /* Se expande y desaparece */
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(0, 123, 255, 0);
+    /* Vuelve a la inicial */
+  }
+}
+
+/* Enlaces y botones fin */
+
+
+/* Imágenes inicio */
+
+.img-title_curso {
+  text-align: center;
+  margin-bottom: 1rem;
+}
+
+.img-title_curso img {
+  width: 200px;
+}
+
+.img-capitulo {
+  text-align: center;
+}
+
+/* Imágenes fin */
+
+/* Bordes*/
+
+.math-formula-borde {
+  box-shadow: 10px 10px 0px var(--color-acento-40);
+  border: var(--color-acento-120) 2px solid;
+  border-radius: 16px;
+  padding: 24px;
+  margin: 20px 0px 40px;
+}
+
+/* Bordes fin*/
+
+/* GENERALES FIN */
+
+/* Estilos header y footer inicio */
+
+.encabezado-cursos,
+.pata-cursos {
+  padding: 24px 40px;
+  display: flex;
+  align-content: center;
+}
+
+.encabezado-cursos {
+  background-image: linear-gradient(90deg, var(--color-ESAP_dark), var(--color-ESAP_primary));
+  border-bottom: 8px solid var(--color-acento-60);
+  /* Cambia este color según tu diseño */
+  transition: top 0.3s ease;
+  z-index: 100;
+  position: relative;
+  margin-bottom: 40px;
+}
+
+.logos-reda {
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+}
+
+.logos-reda figure {
+  margin-bottom: 0;
+}
+
+.logos-reda img {
+  height: 50px;
+}
+
+.logo-esap {
+  border-right: 1px solid var(--color-acento-40);
+  padding-right: 1.5rem;
+}
+
+.textura-area {
+  position: absolute;
+  top: 106px;
+  left: 0;
+  width: 100%;
+  height: 40px;
+  background-image: var(--imagen-textura);
+  background-size: auto;
+  background-position: center;
+  background-repeat: repeat;
+}
+
+.pata-cursos {
+  background-image: linear-gradient(90deg, var(--color-ESAP_primary), var(--color-ESAP_dark));
+}
+
+.txt_hd-ft {
+  font-size: 1.125rem;
+  line-height: 1.25rem;
+  color: var(--white);
+  align-content: center;
+}
+
+.nombre-curso {
+  float: right;
+  text-align: right;
+}
+
+.creditos-curso {
+  align-content: center;
+}
+
+.creditos-curso button {
+  float: right;
+}
+
+.modal-title {
+  font-weight: 700;
+  font-size: 1.2rem;
+  color: var(--color-acento-100);
+}
+
+/* Estilos header y footer fin */
+
+/* Estilos barra de navegación (navbar) inicio */
+
+.navbar-fixed {
+  position: fixed;
+  top: 0;
+  width: 100%;
+  box-shadow: 0 4px 2px -2px gray;
+}
+
+.navbar-curso {
+  background-color: var(--white);
+  /* Color de fondo del navbar */
+  padding: 0.5rem 0;
+  transition: top 0.3s ease;
+  z-index: 1000;
+}
+
+.navbar-curso .navbar-toggler {
+  padding: 0.5rem 0.8rem;
+  margin: 1.5rem auto 0 auto;
+  background-color: var(--color-ESAP_background);
+  border: 1px solid var(--color-ESAP_light-1);
+  transition: all 0.3s ease;
+}
+
+.navbar-curso .navbar-toggler:hover {
+  background-color: var(--color-ESAP_light-2);
+  border: 1px solid var(--color-ESAP_primary);
+}
+
+.navbar-curso .navbar-toggler .material-symbols-rounded {
+  font-size: 1.75rem;
+  line-height: 1;
+  color: var(--color-ESAP_primary);
+}
+
+.navbar-curso .navbar-toggler:hover .material-symbols-rounded{
+  color: var(--color-ESAP_dark);
+}
+
+.navbar-curso .navbar-collapse {
+  justify-content: center !important;
+}
+
+.navbar-curso .nav-link,
+.navbar-curso .navbar-collapse .nav-link {
+  padding: .5rem 1.2rem;
+}
+
+.navbar-curso ul li.nav-item {
+  margin: 0 1rem;
+}
+
+.navbar-curso ul li.nav-item a {
+  color: var(--color-neutro_dark-gray);
+  font-weight: 600;
+  border-bottom: solid 1px var(--color-neutro_gray);
+}
+
+.navbar-curso ul li.nav-item a,
+.navbar-curso ul li.nav-item a.active:hover {
+  background-color: var(--white);
+}
+
+.navbar-curso ul li.nav-item a:hover {
+  color: var(--color-neutro_primary);
+  border-bottom: 1px solid var(--color-acento-80);
+}
+
+.navbar-curso ul li.nav-item a:hover,
+.navbar-curso a.dropdown-item:hover {
+  background-color: var(--color-neutro_gray-background);
+}
+
+.navbar-curso ul li.nav-item a:hover,
+.navbar-curso a.dropdown-item:hover {
+  border-bottom: 1px solid var(--color-acento-80);
+  background-color: var(--color-neutro_gray-background);
+}
+
+.navbar-curso ul li.nav-item a.active {
+  color: var(--color-acento-120) !important;
+  border-bottom: 2px solid var(--color-acento-80);
+}
+
+.navbar-curso ul li.nav-item a:hover,
+.navbar-curso ul li.nav-item a.active {
+  font-weight: 800;
+}
+
+.navbar-curso ul.dropdown-menu {
+  padding: 0;
+}
+
+.navbar-curso ul.dropdown-menu li {
+  margin: 0;
+}
+
+.navbar-curso a.dropdown-item {
+  padding: .5rem 1rem;
+}
+
+.navbar-curso a.dropdown-item.active,
+.navbar-curso a.dropdown-item.active:hover {
+  color: var(--color-ESAP_dark) !important;
+  background-color: var(--color-acento-20) !important;
+}
+
+.navbar-curso li.nav-item a.dropdown-item {
+  border-bottom: 1px solid var(--color-neutro_light-gray);
+}
+
+.navbar-curso a.dropdown-item.active {
+  border-bottom: 1px solid var(--color-acento-60) !important;
+}
+
+/* Estilos navbar fin */
+
+/* Estilos instrucciones fin */
+
+.instruccion-curso p {
+  text-align: center;
+  margin-bottom: 0;
+}
+
+.instruccion-curso p.img-clic {
+  display: flex;
+  text-align: left;
+  margin-bottom: 0;
+  justify-content: center;
+  align-items: center;
+}
+
+.instruccion-curso p.img-clic:before {
+  content: url(../images/hand.svg);
+  margin-right: 0.5rem;
+}
+
+/* Estilos instrucciones fin */
+
+/* Estilos específicos inicio */
+
+#pres_col-right {
+  margin-top: -10rem;
+}
+
+section#contenido-curso .container-fluid {
+  padding: 0;
+}
+
+/* Estilos específicos fin */
+
+/* Estilos cards scroll horizontal inicio */
+
+#content-cards {
+  display: flex;
+  /*Activar la siguiente línea cuando se tengan 3 tarjetas o menos*/
+  /*justify-content: center;*/
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  /* This ensures smooth scrolling */
+}
+
+.contenido-cards {
+  height: auto;
+  /* alto del contenedor */
+  overflow-x: scroll;
+  /* habilitar scroll horizontal */
+  gap: 32px;
+  /* espacio entre tarjetas */
+  scrollbar-width: none;
+  box-shadow: inset 0 0 10px rgba(202, 202, 202, 0.5);
+}
+
+.contenido-cards::-webkit-scrollbar {
+  display: none;
+}
+
+.cards-contenido {
+  display: inline-flex;
+  /* ubicar tarjetas en fila */
+}
+
+a.card-capitulo {
+  text-decoration: none;
+}
+
+a.card-capitulo:hover {
+  text-decoration: underline;
+  background-color: var(--color-acento-20);
+}
+
+a.card-capitulo {
+  background-color: var(--color-ESAP_background);
+  width: 350px;
+  /* ancho de la tarjeta */
+  height: 300px;
+  /* alto de la tarjeta */
+  margin: 24px;
+  /* margen entre tarjetas */
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 36px;
+  border: 2px solid var(--color-acento-60);
+  border-radius: 16px;
+}
+
+a.card-capitulo img {
+  width: 90px;
+}
+
+a.card-capitulo figcaption {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+a.card-capitulo figcaption::after {
+  content: url(../images/arrow-forward_off.svg);
+  height: 30px;
+  width: 30px;
+  float: left;
+  margin-left: 8%;
+}
+
+a.card-capitulo:hover figcaption::after {
+  content: url(../images/arrow-forward_on.svg);
+}
+
+a.card-capitulo h3 {
+  width: 70%;
+  color: var(--color-neutro_dark-gray);
+  font-size: 1.65rem;
+  margin-bottom: 0;
+  line-height: .95;
+}
+
+.cards-contenido a,
+a.card-capitulo:hover h3 {
+  color: var(--color-ESAP_primary) !important;
+}
+
+/* Estilos cards scroll horizontal fin */
+
+/* Estilos modal inicio */
+
+.modal-dialog {
+  margin-top: 8rem;
+}
+
+.modal-footer {
+  justify-content: center;
+  padding: .75rem;
+  border-top: none;
+}
+
+.modal-header {
+  border-bottom: none;
+}
+
+/* Estilos modal fin */
+
+.contenido-bibliografia ul {
+  margin-bottom: 0;
+}
+
+.contenido-bibliografia ul li:not(:last-child) {
+  margin-bottom: 1rem;
+}
+
+/* Estilos iconos inicio */
+
+.lottie-container {
+  margin: 0 auto .5rem auto;
+  width: 100px;
+}
+
+ul.lista-iconos {
+  padding-left: 0;
+}
+
+ul.lista-iconos li {
+  display: flex;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+ul.lista-iconos li i {
+  color: var(--color-ESAP_primaryx);
+  font-size: 2.75rem;
+  align-content: center;
+  text-align: center;
+}
+
+ul.lista-iconos li i,
+ul.lista-iconos li.icono-img::before {
+  margin-right: .8rem;
+}
+
+ul.lista-iconos li p {
+  margin-bottom: 0;
+}
+
+ul.lista-iconos li.icono-img::before, 
+ul.lista-iconos li i {
+  content: "";
+  flex: 0 0 4rem;
+  align-self: center;
+  width: 4rem;
+  height: 4rem;
+  border-radius: 50%;
+  background-color: var(--color-acento-20);
+  background-size: 3rem;
+  background-position: center center;
+  background-repeat: no-repeat;
+}
+
+ul.lista-iconos li#gestion-rec::before {
+  background-image: url(../images/icono-min_gestion.svg);
+}
+
+ul.lista-iconos li#ingresos::before {
+  background-image: url(../images/icono-min_ingresos.svg);
+}
+
+ul.lista-iconos li#transparencia::before {
+  background-image: url(../images/icono-min_docu.svg);
+}
+
+p i.material-symbols-rounded {
+  font-size: 1.5rem;
+  margin: 0 .25rem;
+  color: var(--color-ESAP_primary);
+}
+
+/* Estilos iconos fin */
+
+.guia-tipo h1,
+.guia-tipo h2,
+.guia-tipo h3,
+.guia-tipo h4 {
+  text-align: left;
+  color: var(--color-neutro_primary);
+}
+
+/* Estilos modal fin */
+
+/* Contenido para persona en situación de discapacidad de origen visual inicio */
+
+.txt-alt_long {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/*Contenido para persona en situación de discapacidad de origen visual fin */
+
+/* RESPONSIVE INICIO */
+
+@media all and (min-width: 1580px) {
+  section#contenido-curso .container-fluid {
+    padding: 0;
+  }
+}
+
+@media all and (max-width: 1024px) {
+  #content-cards {
+    justify-content: left;
+  }
+}
+
+@media all and (max-width: 991px) {
+  h1 {
+    font-size: calc(1.8rem + 1.5vw);
+    text-align: center;
+  }
+
+  h2 {
+    font-size: calc(1.3rem + 1.5vw);
+  }
+
+  h3,
+  h3.modal-title,
+  .comp_cards h3, .caption {
+    font-size: calc(1rem + 1.5vw);
+  }
+
+  h4, p.title-light  {
+    font-size: calc(0.8rem + 1.5vw);
+  }
+
+  h5 {
+    font-size: calc(0.5rem + 1.5vw);
+  }
+
+  
+
+  #pres_col-right {
+    margin-top: 1rem;
+  }
+
+  
+
+}
+
+@media all and (max-width: 768px) {
+
+  .logos-reda {
+    justify-content: center;
+    margin-bottom: 1.8rem;
+  }
+
+  .nombre-curso {
+    text-align: center;
+    float: left;
+    width: 100%;
+  }
+
+  .textura-area {
+    top: 155px;
+  }
+
+  .img-title_curso {
+    margin-bottom: 1.5rem;
+  }
+
+  .cards-group {
+    display: inline-flex;
+  }
+
+  .card-capitulo {
+    width: 360px;
+    /* ancho de la tarjeta */
+    height: 280px;
+    /* alto de la tarjeta */
+    padding: 30px;
+  }
+
+  .card-capitulo img {
+    width: 80px;
+  }
+
+}
+
+@media (min-width: 576px) {
+  /*
+  .modal-dialog {
+    margin: 4.75rem auto;
+  }
+  */
+}
+
+@media (max-width: 575px) {
+
+  .logos-reda {
+    flex-direction: column;
+  }
+
+  .logo-esap {
+    text-align: center;
+    margin-bottom: 1rem;
+    border-right: none;
+  }
+
+  .textura-area {
+    top: 249px;
+  }
+
+  .navbar-curso .navbar-nav {
+    margin-top: .3rem;
+    text-align: center;
+  }
+
+  .navbar-curso .navbar-collapse {
+    margin-top: .3rem;
+  }
+
+  .txt_hd-ft {
+    text-align: center;
+  }
+
+  .nombre-curso {
+    float: none;
+  }
+
+  .creditos-curso {
+    margin-top: 1rem;
+    text-align: center;
+  }
+
+  .creditos-curso button {
+    float: none;
+    margin: auto;
+  }
+
+  .modal-dialog .modal-body {
+    text-align: left;
+  }
+
+  .navbar-curso .nav {
+    flex-direction: column;
+    text-align: center;
+    width: 95%;
+    margin: auto;
+  }
+
+  .instruccion-curso {
+    width: 100%;
+  }
+
+  #prev-scroll {
+    left: 20%;
+  }
+
+  #next-scroll {
+    right: 20%;
+  }
+
+  .card-capitulo {
+    height: 220px;
+    /* alto de la tarjeta */
+  }
+
+}
+
+/* RESPONSIVE FIN */

@@ -1,0 +1,27 @@
+// Fija la barra de navegación al hacer scroll y oculta el encabezado.
+// Se inicializa tras "layout:ready" porque el header y la barra pueden inyectarse
+// dinámicamente desde js/layout.js.
+function initFixedNavbar() {
+    var header = document.querySelector('.encabezado-cursos');
+    var navbar = document.querySelector('.navbar-curso');
+    if (!header || !navbar) return;
+
+    var sticky = navbar.offsetTop; // Posición inicial de la barra de navegación
+
+    function fixNavbarOnScroll() {
+        if (window.pageYOffset > sticky) {
+            navbar.classList.add("navbar-fixed"); // Fija la barra en la parte superior
+            document.body.classList.add("fixed-padding"); // Compensa el espacio de la barra fija
+            header.style.display = 'none'; // Oculta el encabezado al hacer scroll
+        } else {
+            navbar.classList.remove("navbar-fixed");
+            document.body.classList.remove("fixed-padding");
+            header.style.display = 'block'; // Muestra el encabezado al volver arriba
+        }
+    }
+
+    window.addEventListener('scroll', fixNavbarOnScroll);
+    fixNavbarOnScroll();
+}
+
+document.addEventListener('layout:ready', initFixedNavbar);

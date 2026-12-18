@@ -12,6 +12,7 @@ import type {
   MessageRecord,
   StoreData,
   UserRecord,
+  WorkspaceRecord,
 } from './types.ts';
 
 function buildInitialSeed(): StoreData {
@@ -140,6 +141,7 @@ function buildInitialSeed(): StoreData {
     messages: [],
     documents,
     chunks: [...sampleDoc1Chunks, ...sampleDoc2Chunks],
+    workspaces: [],
     auditLogs: [
       {
         id: crypto.randomUUID(),
@@ -171,7 +173,15 @@ class LocalStore {
         const raw = fs.readFileSync(this.filePath, 'utf8');
         const parsed = JSON.parse(raw) as StoreData;
         if (parsed && Array.isArray(parsed.admins) && Array.isArray(parsed.documents)) {
-          return parsed;
+          return {
+            ...parsed,
+            users: Array.isArray(parsed.users) ? parsed.users : [],
+            conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
+            messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+            chunks: Array.isArray(parsed.chunks) ? parsed.chunks : [],
+            auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+            workspaces: Array.isArray(parsed.workspaces) ? parsed.workspaces : [],
+          };
         }
       }
     } catch (err) {
@@ -338,6 +348,50 @@ class LocalStore {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
+  // Workspaces
+  findWorkspaceById(id: string): WorkspaceRecord | undefined {
+    return this.data.workspaces.find((w) => w.id === id);
+  }
+
+  listWorkspaces(): WorkspaceRecord[] {
+    return [...this.data.workspaces].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  createWorkspace(workspace: Omit<WorkspaceRecord, 'id' | 'createdAt' | 'updatedAt'>): WorkspaceRecord {
+    const now = new Date().toISOString();
+    const created: WorkspaceRecord = {
+      id: crypto.randomUUID(),
+      ...workspace,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.workspaces.push(created);
+    this.persist();
+    return created;
+  }
+
+  updateWorkspace(id: string, patch: Partial<WorkspaceRecord>): WorkspaceRecord | undefined {
+    const workspace = this.data.workspaces.find((w) => w.id === id);
+    if (!workspace) return undefined;
+    Object.assign(workspace, patch, { updatedAt: new Date().toISOString() });
+    this.persist();
+    return workspace;
+  }
+
+  deleteWorkspace(id: string): boolean {
+    const idx = this.data.workspaces.findIndex((w) => w.id === id);
+    if (idx === -1) return false;
+    this.data.workspaces.splice(idx, 1);
+    // Also detach documents from this workspace
+    for (const doc of this.data.documents) {
+      if (doc.workspaceId === id) {
+        doc.workspaceId = null;
+      }
+    }
+    this.persist();
+    return true;
+  }
+
   // Documents
   listDocuments(): DocumentRecord[] {
     return [...this.data.documents]
@@ -382,6 +436,19 @@ class LocalStore {
     if (idx === -1) return false;
     this.data.documents.splice(idx, 1);
     this.data.chunks = this.data.chunks.filter((c) => c.documentId !== id);
+    this.persist();
+    return true;
+  }
+
+  assignDocumentsToWorkspace(documentIds: string[], workspaceId: string): boolean {
+    const workspace = this.data.workspaces.find((w) => w.id === workspaceId);
+    const docs = documentIds.map((documentId) => this.data.documents.find((doc) => doc.id === documentId));
+    if (!workspace || docs.some((doc) => !doc)) return false;
+    const now = new Date().toISOString();
+    for (const doc of docs) {
+      doc!.workspaceId = workspaceId;
+      doc!.updatedAt = now;
+    }
     this.persist();
     return true;
   }

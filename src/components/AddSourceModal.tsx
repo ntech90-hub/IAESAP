@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { X, Upload, BookMarked, FileText } from 'lucide-react';
 import { api } from '../services/api';
-import type { ReadyDocument } from '../types';
+import type { AnythingLLMSyncResult, ReadyDocument } from '../types';
 
 interface AddSourceModalProps {
   open: boolean;
   onClose: () => void;
-  onAdded: (doc: ReadyDocument) => void;
+  onAdded: (doc: ReadyDocument, sync: AnythingLLMSyncResult) => void;
 }
 
 type ModalTab = 'file' | 'reference';
@@ -41,7 +41,7 @@ export function AddSourceModal({ open, onClose, onAdded }: AddSourceModalProps) 
     setErrorMsg(null);
     try {
       const res = await api.uploadSource(selectedFile, docName, citationRef);
-      onAdded(res.document);
+      onAdded(res.document, res.sync);
       resetAndClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'No fue posible indexar el archivo.');
@@ -68,7 +68,7 @@ export function AddSourceModal({ open, onClose, onAdded }: AddSourceModalProps) 
         citationReference: citationRef.trim(),
         content: refContent.trim(),
       });
-      onAdded(res.document);
+      onAdded(res.document, res.sync);
       resetAndClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'No fue posible guardar la referencia.');
@@ -91,7 +91,7 @@ export function AddSourceModal({ open, onClose, onAdded }: AddSourceModalProps) 
               Agregar fuente bibliográfica
             </h2>
             <p className="mt-0.5 text-xs text-[#808080] dark:text-slate-400">
-              La IA se basará únicamente en las fuentes activas que selecciones.
+              Las fuentes que agregues aquí son opcionales; el workspace de AnythingLLM sigue siendo la base de consulta.
             </p>
           </div>
           <button

@@ -1,0 +1,91 @@
+// Página landing: arma la pregunta en vivo a partir de las opciones, la copia
+// y enlaza el asistente. NotebookLM no recibe la pregunta por la dirección,
+// por eso el usuario la copia aquí y la pega allá.
+
+const URL_CUADERNO = "https://notebook.google.com/notebook/ac73cc69-edf7-4a22-b958-c0c6b0ea4489?authuser=1";
+
+document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-enlace-cuaderno]").forEach(function (a) {
+        a.setAttribute("href", URL_CUADERNO);
+    });
+
+    const caja = document.getElementById("pregunta");
+    const estado = document.getElementById("estado-copia");
+    const campos = ["sel-tema", "sel-necesito", "sel-formato", "chk-norma"]
+        .map(function (id) { return document.getElementById(id); })
+        .filter(Boolean);
+
+    if (!caja) return;
+
+    function armar() {
+        const tema = document.getElementById("sel-tema").value;
+        const necesito = document.getElementById("sel-necesito").value;
+        const formato = document.getElementById("sel-formato").value;
+        const norma = document.getElementById("chk-norma").checked;
+        let texto = "Según el libro, ¿" + necesito + " " + tema + "? Preséntalo en " + formato;
+        texto += norma ? " e indica el artículo o la norma que lo sustenta." : ".";
+        caja.value = texto;
+        estado.textContent = "";
+    }
+
+    campos.forEach(function (c) { c.addEventListener("change", armar); });
+    armar();
+
+    const btnCopiar = document.getElementById("btn-copiar");
+    btnCopiar.addEventListener("click", function () {
+        const texto = caja.value.trim();
+        if (!texto) return;
+        copiar(texto).then(function (ok) {
+            estado.textContent = ok
+                ? "Pregunta copiada. Ahora abre el asistente y pégala."
+                : "No se pudo copiar. Selecciona el texto de la pregunta y cópialo.";
+        });
+    });
+});
+
+function copiar(texto) {
+    if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(texto).then(function () { return true; }, function () { return copiarRespaldo(texto); });
+    }
+    return Promise.resolve(copiarRespaldo(texto));
+}
+
+function copiarRespaldo(texto) {
+    const area = document.createElement("textarea");
+    area.value = texto;
+    area.setAttribute("readonly", "");
+    area.className = "position-absolute top-0 start-0 opacity-0";
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(area);
+    return ok;
+}
+
+// Estado activo del menú: resalta el enlace de la sección que se está viendo.
+document.addEventListener("DOMContentLoaded", function () {
+    const enlaces = Array.from(document.querySelectorAll('nav.navbar-curso .nav-link[href^="#"]'));
+    const secciones = enlaces
+        .map(function (a) { return document.querySelector(a.getAttribute("href")); })
+        .filter(Boolean);
+    if (!secciones.length) return;
+
+    function marcar() {
+        const linea = window.innerHeight * 0.35;
+        let actual = secciones[0];
+        secciones.forEach(function (s) {
+            if (s.getBoundingClientRect().top <= linea) actual = s;
+        });
+        enlaces.forEach(function (a) {
+            const activo = a.getAttribute("href") === "#" + actual.id;
+            a.classList.toggle("active", activo);
+            if (activo) a.setAttribute("aria-current", "location");
+            else a.removeAttribute("aria-current");
+        });
+    }
+
+    window.addEventListener("scroll", marcar, { passive: true });
+    window.addEventListener("resize", marcar);
+    marcar();
+});

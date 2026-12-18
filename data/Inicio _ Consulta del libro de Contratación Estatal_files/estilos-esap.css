@@ -1,0 +1,30 @@
+/* Paleta ESAP (azul institucional). Misma estructura que los archivos de área
+   de la plantilla (estilos-organizacion.css, estilos-cultura.css...). */
+
+:root {
+    --color-acento-120: #0A3466;
+    --color-acento-100: #144A8A;
+    --color-acento-80: #2F6DB5;
+    --color-acento-60: #84A3C9;
+    --color-acento-40: #D0DFF0;
+    --color-acento-20: #F2F7FD;
+    --color-fondo_instruccion: #F0F8DF;
+
+    --imagen-textura: url('../images/textura/textura-organizaciones.svg');
+}
+
+/* Encabezado blanco con el logo ESAP a color (todas las páginas) */
+.encabezado-cursos {
+    background-image: none;
+    background-color: var(--white);
+    border-bottom: 1px solid var(--color-ESAP_light-2);
+}
+
+.encabezado-cursos .txt_hd-ft {
+    color: var(--color-ESAP_dark);
+    font-weight: 600;
+}
+
+.encabezado-cursos .logo-esap {
+    border-right: 0;
+}

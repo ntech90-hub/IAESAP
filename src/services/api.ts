@@ -1,7 +1,9 @@
 import type {
   AdminDocument,
   AdminProfile,
+  AdminWorkspace,
   AuditLogItem,
+  AnythingLLMSyncResult,
   ChatMessage,
   ConversationItem,
   DocumentChunkItem,
@@ -73,19 +75,6 @@ export const api = {
     return data;
   },
 
-  startDemoSession: async () => {
-    const data = await requestJson<{
-      user: UserProfile;
-      reused: boolean;
-      conversation: ConversationItem;
-      token: string;
-    }>('/api/auth/demo', {
-      method: 'POST',
-    });
-    localStorage.setItem(USER_TOKEN_KEY, data.token);
-    return data;
-  },
-
   getCurrentUser: () => requestJson<{ user: UserProfile }>('/api/auth/me', {}, 'user'),
 
   logoutUser: async () => {
@@ -108,7 +97,7 @@ export const api = {
     formData.append('file', file);
     if (name.trim()) formData.append('name', name.trim());
     if (citationReference.trim()) formData.append('citationReference', citationReference.trim());
-    return requestJson<{ document: ReadyDocument }>(
+    return requestJson<{ document: ReadyDocument; sync: AnythingLLMSyncResult }>(
       '/api/sources/upload',
       { method: 'POST', body: formData },
       'user',
@@ -120,7 +109,7 @@ export const api = {
     citationReference: string;
     content: string;
   }) =>
-    requestJson<{ document: ReadyDocument }>(
+    requestJson<{ document: ReadyDocument; sync: AnythingLLMSyncResult }>(
       '/api/sources/reference',
       { method: 'POST', body: JSON.stringify(payload) },
       'user',
@@ -249,11 +238,54 @@ export const api = {
   getAdminDocuments: () =>
     requestJson<{ documents: AdminDocument[] }>('/api/admin/documents', {}, 'admin'),
 
+  getAdminWorkspaces: () =>
+    requestJson<{ workspaces: AdminWorkspace[] }>('/api/admin/workspaces', {}, 'admin'),
+
+  createAdminWorkspace: (payload: { name: string; description?: string }) =>
+    requestJson<{ workspace: AdminWorkspace }>(
+      '/api/admin/workspace',
+      { method: 'POST', body: JSON.stringify(payload) },
+      'admin',
+    ),
+
+  assignDocumentsToWorkspace: (workspaceId: string, documentIds: string[]) =>
+    requestJson<{
+      workspace: AdminWorkspace;
+      assignedIds: string[];
+      sync: AnythingLLMSyncResult;
+    }>(
+      `/api/admin/workspaces/${encodeURIComponent(workspaceId)}/documents`,
+      { method: 'POST', body: JSON.stringify({ documentIds }) },
+      'admin',
+    ),
+
+  syncDocumentsToAnythingLLM: () =>
+    requestJson<{ sync: AnythingLLMSyncResult }>(
+      '/api/admin/documents/sync-anythingllm',
+      { method: 'POST' },
+      'admin',
+    ),
+
+  importBibliographyCsv: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return requestJson<{
+      imported: number;
+      skipped: number;
+      names: string[];
+      sync: AnythingLLMSyncResult;
+    }>(
+      '/api/admin/bibliography/import',
+      { method: 'POST', body: formData },
+      'admin',
+    );
+  },
+
   uploadDocument: (file: File, name: string) => {
     const formData = new FormData();
     formData.append('file', file);
     if (name.trim()) formData.append('name', name.trim());
-    return requestJson<{ document: AdminDocument }>(
+    return requestJson<{ document: AdminDocument; sync: AnythingLLMSyncResult }>(
       '/api/admin/documents',
       { method: 'POST', body: formData },
       'admin',

@@ -23,6 +23,7 @@ import { EsapLogo } from './EsapLogo';
 import { AddSourceModal } from './AddSourceModal';
 import { SourceViewerPanel, type ViewerTarget } from './SourceViewerPanel';
 import type {
+  AnythingLLMSyncResult,
   ChatMessage,
   ConversationItem,
   ReadyDocument,
@@ -33,7 +34,6 @@ import type {
 interface ChatViewProps {
   user: UserProfile;
   initialConversationId?: string;
-  initialPrompt?: string;
   reusedNotice?: boolean;
   darkMode: boolean;
   onToggleTheme: () => void;
@@ -43,16 +43,16 @@ interface ChatViewProps {
 
 const QUICK_ACTIONS = [
   {
-    label: 'Resumir fuentes seleccionadas',
-    prompt: 'Haz un resumen ejecutivo con las ideas principales de las fuentes seleccionadas y cita cada punto.',
+    label: 'Resumir fuentes disponibles',
+    prompt: 'Haz un resumen ejecutivo con las ideas principales de las fuentes disponibles y cita cada punto cuando haya referencias.',
   },
   {
     label: 'Puntos y normas clave',
-    prompt: '¿Cuáles son los entregables, lineamientos o normas clave mencionados en las fuentes seleccionadas?',
+    prompt: '¿Cuáles son los entregables, lineamientos o normas clave mencionados en las fuentes disponibles?',
   },
   {
     label: 'Preguntas de verificación',
-    prompt: 'Genera preguntas de estudio y verificación basadas únicamente en las fuentes seleccionadas.',
+    prompt: 'Genera preguntas de estudio y verificación basadas únicamente en las fuentes disponibles.',
   },
 ];
 
@@ -61,6 +61,14 @@ const EXAMPLE_PROMPTS = [
   '¿Qué tiempos de respuesta (SLA) aplican para incidentes críticos?',
   '¿Cómo pueden los funcionarios ejercer sus derechos ARCO según la Ley 1581?',
 ];
+
+function stripReasoningText(content: string): string {
+  let cleaned = content;
+  cleaned = cleaned.replace(/<\s*(?:think|analysis)\b[^>]*>[\s\S]*?<\s*\/\s*(?:think|analysis)\s*>/gi, '');
+  cleaned = cleaned.replace(/<\s*(?:think|analysis)\b[^>]*>[\s\S]*$/gi, '');
+  cleaned = cleaned.replace(/<\s*\/\s*(?:think|analysis)\s*>/gi, '');
+  return cleaned.trim();
+}
 
 type SidebarTab = 'sources' | 'history';
 
@@ -73,6 +81,7 @@ function renderGroundedText(
   sources: SourceCitation[],
   onSelectCitation: (index: number, citation: SourceCitation) => void,
 ): ReactNode[] {
+  content = stripReasoningText(content);
   const tokenRe = /(\[\d+\]|\*\*[^*]+\*\*)/g;
   const parts = content.split(tokenRe);
 
@@ -112,7 +121,6 @@ function renderGroundedText(
 export function ChatView({
   user,
   initialConversationId,
-  initialPrompt,
   reusedNotice,
   darkMode,
   onToggleTheme,
@@ -128,7 +136,7 @@ export function ChatView({
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [viewerTarget, setViewerTarget] = useState<ViewerTarget>(null);
 
-  const [input, setInput] = useState(initialPrompt ?? '');
+  const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [streamingContent, setStreamingContent] = useState('');
@@ -195,10 +203,15 @@ export function ChatView({
     }
   }
 
-  function handleSourceAdded(newDoc: ReadyDocument) {
+  function handleSourceAdded(newDoc: ReadyDocument, sync: AnythingLLMSyncResult) {
     setDocuments((prev) => [newDoc, ...prev]);
     setSelectedDocIds((prev) => [...prev, newDoc.id]);
     setViewerTarget({ kind: 'document', documentId: newDoc.id, documentName: newDoc.name });
+    setErrorMsg(
+      sync.failed > 0
+        ? `La fuente quedó registrada en la aplicación, pero no se sincronizó con AnythingLLM: ${sync.errors[0]?.error ?? 'error desconocido'}.`
+        : null,
+    );
   }
 
   async function handleDeleteSource(doc: ReadyDocument) {
@@ -292,7 +305,11 @@ export function ChatView({
     setInput('');
     setErrorMsg(null);
     setIsStreaming(true);
-    setStatusMessage('Consultando las fuentes seleccionadas...');
+    setStatusMessage(
+      selectedDocIds.length > 0
+        ? 'Consultando el workspace y las fuentes locales seleccionadas...'
+        : 'Consultando las fuentes del workspace de AnythingLLM...',
+    );
     setStreamingContent('');
     setStreamingSources([]);
 
@@ -540,7 +557,7 @@ export function ChatView({
 
                 {documents.length === 0 && (
                   <li className="rounded-lg border border-dashed border-[#CCCCCC] p-4 text-center text-xs text-[#808080] dark:border-slate-700 dark:text-slate-400">
-                    Agrega archivos PDF o referencias bibliográficas para empezar a consultar.
+                    No hay fuentes locales adicionales. Las consultas usarán las fuentes del workspace de AnythingLLM; puedes agregar PDFs o referencias opcionalmente.
                   </li>
                 )}
               </ul>
@@ -637,7 +654,9 @@ export function ChatView({
                 {conversations.find((c) => c.id === activeId)?.title ?? 'Nueva conversación'}
               </p>
               <p className="truncate text-[11px] font-medium text-[#808080] tabular-nums dark:text-slate-400">
-                Respuestas basadas en {selectedDocIds.length} de {documents.length} fuentes activas
+                {selectedDocIds.length > 0
+                  ? `Workspace + ${selectedDocIds.length} de ${documents.length} fuentes locales`
+                  : 'Fuentes del workspace AnythingLLM · fuentes locales opcionales'}
               </p>
             </div>
           </div>
@@ -833,7 +852,7 @@ export function ChatView({
             className="mx-auto flex max-w-3xl items-end gap-3"
           >
             <label htmlFor="chat-input" className="sr-only">
-              Escribe tu consulta sobre las fuentes seleccionadas
+              Escribe tu consulta sobre las fuentes del workspace y las fuentes locales adicionales
             </label>
             <textarea
               id="chat-input"
@@ -848,8 +867,8 @@ export function ChatView({
               }}
               placeholder={
                 selectedDocIds.length === 0
-                  ? 'Selecciona al menos una fuente en el panel izquierdo...'
-                  : `Pregunta sobre las ${selectedDocIds.length} fuentes seleccionadas...`
+                  ? 'Pregunta a las fuentes del workspace de AnythingLLM...'
+                  : `Pregunta sobre el workspace y las ${selectedDocIds.length} fuentes locales seleccionadas...`
               }
               className="flex-1 resize-none rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#333333] placeholder:text-slate-400 focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
@@ -876,11 +895,9 @@ export function ChatView({
         </footer>
       </div>
 
-      {/* Columna derecha: Referencias activas y visor de citas (siempre visible en escritorio) */}
+      {/* Columna derecha: Visor de cita / fuente (estilo NotebookLM) */}
       <SourceViewerPanel
         target={viewerTarget}
-        documents={documents}
-        selectedDocIds={selectedDocIds}
         onClose={() => setViewerTarget(null)}
         onInspectDocument={(documentId, documentName) =>
           setViewerTarget({ kind: 'document', documentId, documentName })

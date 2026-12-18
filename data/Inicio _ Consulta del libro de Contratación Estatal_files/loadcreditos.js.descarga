@@ -1,0 +1,122 @@
+// Carga centralizada de los créditos (footer).
+//
+// El contenido general se edita en creditos.json. Para agregar créditos
+// específicos de una pantalla hay dos opciones:
+//
+//   1) En creditos.json, dentro de "porPagina", usando el nombre del archivo:
+//        "porPagina": {
+//          "cards.html": [
+//            { "descripcion": "Fotografía de portada:", "nombre": "Autor en Unsplash", "url": "https://unsplash.com/..." }
+//          ]
+//        }
+//
+//   2) Directamente en la página (antes de cargar este script), útil cuando el
+//      crédito acompaña a un recurso puntual de esa pantalla:
+//        <script>
+//          window.creditosPagina = [
+//            { "descripcion": "Imagen:", "nombre": "Freepik", "url": "https://www.freepik.com" }
+//          ];
+//        </script>
+//
+// Cada crédito admite: { "descripcion": "...", "nombre": "...", "url": "..." }
+// (todos opcionales; si hay "url" el "nombre" se muestra como enlace).
+
+async function loadCreditos() {
+    const container = document.querySelector(".creditos-curso");
+    if (!container) return;
+
+    try {
+        const response = await fetch("estructura/creditos.json");
+        if (!response.ok) {
+            throw new Error(`Error fetching creditos: ${response.statusText}`);
+        }
+        const data = await response.json();
+        renderCreditos(container, data);
+    } catch (error) {
+        console.error("Error loading the creditos:", error);
+    }
+}
+
+function renderCreditos(container, data) {
+    const textoBoton = data.textoBoton || "Créditos";
+    const titulo = data.titulo || "Créditos - Atribución";
+    const textoCerrar = data.textoCerrar || "Cerrar";
+    const intro = data.intro || "";
+    const generales = Array.isArray(data.generales) ? data.generales : [];
+
+    const especificos = getCreditosEspecificos(data);
+    const introEspecificos = data.introEspecificos || "Créditos específicos de esta pantalla:";
+
+    const listaGenerales = generales.map(creditoToListItem).join("");
+
+    let bloqueEspecificos = "";
+    if (especificos.length) {
+        const listaEspecificos = especificos.map(creditoToListItem).join("");
+        bloqueEspecificos = `
+                                    <p class="mt-3 mb-1">${introEspecificos}</p>
+                                    <ul>
+                                        ${listaEspecificos}
+                                    </ul>`;
+    }
+
+    container.innerHTML = `
+                        <!-- Button trigger modal -->
+                        <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal"
+                            data-bs-target="#ventana-creditos">
+                            ${textoBoton}
+                        </button>
+
+                        <!-- Modal -->
+                        <div class="modal fade" id="ventana-creditos" tabindex="-1" aria-labelledby="titulo-creditos"
+                            aria-hidden="true">
+                            <div class="modal-dialog">
+                                <div class="modal-content">
+                                    <div class="modal-header">
+                                        <p class="modal-title" id="titulo-creditos">${titulo}</p>
+                                        <button type="button" class="btn-close" data-bs-dismiss="modal"
+                                            aria-label="Cerrar"></button>
+                                    </div>
+                                    <div class="modal-body">
+                                        ${intro ? `<p>${intro}</p>` : ""}
+                                        <ul>
+                                            ${listaGenerales}
+                                        </ul>${bloqueEspecificos}
+                                    </div>
+                                    <div class="modal-footer">
+                                        <button type="button" class="btn btn-primary" data-bs-dismiss="modal"
+                                            aria-label="Cerrar">${textoCerrar}</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>`;
+}
+
+// Combina los créditos específicos definidos en creditos.json (porPagina) con
+// los declarados en la propia página mediante window.creditosPagina.
+function getCreditosEspecificos(data) {
+    const currentPage = getCreditosCurrentPage();
+    const porPagina = (data.porPagina && data.porPagina[currentPage]) || [];
+    const inline = Array.isArray(window.creditosPagina) ? window.creditosPagina : [];
+    return [...porPagina, ...inline];
+}
+
+function creditoToListItem(credito) {
+    if (!credito) return "";
+    const descripcion = credito.descripcion ? `${credito.descripcion} ` : "";
+    let cuerpo = credito.nombre || credito.url || "";
+
+    if (credito.url) {
+        const texto = credito.nombre || credito.url;
+        cuerpo = `<a target="_blank" rel="noopener noreferrer" href="${credito.url}" aria-label="${texto} (se abre en una nueva pestaña)">${texto}</a>`;
+    }
+
+    return `<li><p>${descripcion}${cuerpo}</p></li>`;
+}
+
+function getCreditosCurrentPage() {
+    const page = window.location.pathname.split("/").pop();
+    return page === "" ? "index.html" : page;
+}
+
+// Se carga después de que js/layout.js inyecta el footer y dispara "layout:ready".
+document.addEventListener("layout:ready", loadCreditos);

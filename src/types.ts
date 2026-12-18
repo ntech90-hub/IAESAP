@@ -54,12 +54,20 @@ export interface ReadyDocument {
   name: string;
   originalFilename: string;
   mimeType?: string;
-  sourceKind?: 'pdf' | 'docx' | 'md' | 'txt' | 'reference';
+  sourceKind?: 'pdf' | 'docx' | 'doc' | 'xlsx' | 'md' | 'txt' | 'reference';
   citationReference?: string | null;
   fileSizeBytes?: number;
   chunkCount: number;
   indexedAt: string | null;
   uploadedBy?: string;
+  anythingLLMSyncError?: string | null;
+}
+
+export interface AnythingLLMSyncResult {
+  total: number;
+  synced: number;
+  failed: number;
+  errors: Array<{ documentId: string; name: string; error: string }>;
 }
 
 export interface DocumentChunkItem {
@@ -82,7 +90,21 @@ export interface AdminDocument {
   chunkCount: number;
   uploadedByName?: string;
   indexedAt: string | null;
+  anythingLLMDocPath?: string | null;
+  anythingLLMSyncedAt?: string | null;
+  anythingLLMSyncError?: string | null;
+  workspaceId?: string | null;
   createdAt: string;
+}
+
+export interface AdminWorkspace {
+  id: string;
+  slug: string;
+  name: string;
+  description?: string;
+  documentCount: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AuditLogItem {

@@ -63,6 +63,7 @@ export const registrationSchema = z
       .trim()
       .min(2, 'Indica tu cargo.')
       .max(150, 'El cargo es demasiado largo.'),
+    workspaceId: z.string().min(1, 'Debes seleccionar un workspace de referencia.'),
     consentAccepted: z.literal(true, {
       error: 'Debes aceptar la política de tratamiento de datos personales (Ley 1581 de 2012).',
     }),
@@ -88,6 +89,31 @@ export const chatMessageSchema = z.object({
     .trim()
     .min(2, 'Escribe una pregunta más específica.')
     .max(2000, 'La consulta no puede superar los 2.000 caracteres.'),
+});
+
+export const createWorkspaceSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(3, 'El nombre del workspace debe tener al menos 3 caracteres.')
+    .max(100, 'El nombre es demasiado largo.')
+    .regex(/^[^\u0000-\u001f\u007f]+$/, 'El nombre contiene caracteres no permitidos.'),
+  description: z
+    .string()
+    .trim()
+    .max(500, 'La descripción es demasiado larga.')
+    .regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/, 'La descripción contiene caracteres no permitidos.')
+    .optional(),
+});
+
+export const assignDocumentsSchema = z.object({
+  documentIds: z
+    .array(z.string().trim().min(1).max(100))
+    .min(1, 'Debes seleccionar al menos un documento.')
+    .max(100, 'No puedes asignar más de 100 documentos a la vez.')
+    .refine((documentIds) => new Set(documentIds).size === documentIds.length, {
+      message: 'La lista contiene documentos duplicados.',
+    }),
 });
 
 export function sanitizeTextInput(input: string): string {

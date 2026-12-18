@@ -20,6 +20,16 @@ export const config = {
     process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
       ? process.env.SESSION_SECRET
       : crypto.createHash('sha256').update(process.cwd() + '-consulta-documental-dev').digest('hex'),
+  anythingLLM: {
+    baseUrl: (process.env.ANYTHINGLLM_BASE_URL ?? '').trim().replace(/\/+$/, ''),
+    apiKey: process.env.ANYTHINGLLM_API_KEY ?? '',
+    chatModel: process.env.ANYTHINGLLM_CHAT_MODEL ?? 'default',
+    embedModel: process.env.ANYTHINGLLM_EMBED_MODEL ?? 'default',
+    embedDimensions: toInt(process.env.ANYTHINGLLM_EMBED_DIMENSIONS, 1024),
+    numCtx: toInt(process.env.ANYTHINGLLM_NUM_CTX, 8192),
+    temperature: Math.min(1, Math.max(0, toFloat(process.env.ANYTHINGLLM_TEMPERATURE, 0.15))),
+    timeoutMs: toInt(process.env.ANYTHINGLLM_TIMEOUT_MS, 120000),
+  },
   ollama: {
     baseUrl: (process.env.OLLAMA_BASE_URL ?? '').trim().replace(/\/+$/, ''),
     chatModel: process.env.OLLAMA_CHAT_MODEL ?? 'gemma4:12b',
