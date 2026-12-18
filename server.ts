@@ -34,18 +34,82 @@ import {
   retrieveRelevantChunks,
 } from './server/rag.ts';
 import { streamRagAnswer } from './server/ollama.ts';
-import { createAnythingLLMWorkspace, syncDocumentsToAnythingLLM } from './server/anythingllm.ts';
-import type { DocumentRecord } from './server/types.ts';
+import {
+  buildTemporaryAttachments,
+  createAnythingLLMWorkspace,
+  getAcceptedFileTypes,
+  removeAnythingLLMDocuments,
+  removeDocumentFromWorkspace,
+  syncDocumentsToAnythingLLM,
+} from './server/anythingllm.ts';
+import {
+  ALLOWED_PERMANENT_EXTENSIONS,
+  ALLOWED_TEMPORARY_EXTENSIONS,
+  deleteStoredFile,
+  detectSourceKind,
+  getNormalizedExtension,
+  isAllowedPermanentExtension,
+  isAllowedTemporaryExtension,
+  isImageExtension,
+  resolveMimeType,
+  sanitizeOriginalFilename,
+  saveUploadedFile,
+  supportsLocalTextExtraction,
+} from './server/fileStorage.ts';
+import type { DocumentRecord, SourceCitation } from './server/types.ts';
 
-const ALLOWED_EXTENSIONS = new Set(['.pdf', '.docx', '.md', '.txt']);
+function sanitizeDocForAdmin(doc: DocumentRecord) {
+  const { storagePath: _hidden, ...safe } = doc;
+  return {
+    ...safe,
+    scope: doc.scope ?? 'permanent',
+    sourceKind: doc.sourceKind ?? detectSourceKind(doc.originalFilename),
+  };
+}
 
-const upload = multer({
+function sanitizeDocForUser(doc: DocumentRecord) {
+  return {
+    id: doc.id,
+    name: doc.name,
+    originalFilename: doc.originalFilename,
+    mimeType: doc.mimeType,
+    sourceKind: doc.sourceKind ?? detectSourceKind(doc.originalFilename),
+    scope: doc.scope ?? 'permanent',
+    conversationId: doc.conversationId ?? null,
+    citationReference: doc.citationReference ?? null,
+    fileSizeBytes: doc.fileSizeBytes,
+    chunkCount: doc.chunkCount,
+    indexedAt: doc.indexedAt,
+    uploadedBy: doc.uploadedBy,
+    workspaceId: doc.workspaceId ?? null,
+    anythingLLMSyncError: doc.anythingLLMSyncError ?? null,
+  };
+}
+
+const PERMANENT_FORMAT_LABEL =
+  'PDF, Word (.doc, .docx), Excel (.xls, .xlsx), PowerPoint (.ppt, .pptx), CSV, TXT, MD, HTML, JSON, XML, RTF, ODT, ODS, ODP o EPUB';
+const TEMPORARY_FORMAT_LABEL = `${PERMANENT_FORMAT_LABEL}, o imágenes (.png, .jpg, .webp, .gif)`;
+
+const uploadPermanent = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: config.uploadMaxBytes },
   fileFilter: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    if (!ALLOWED_EXTENSIONS.has(ext)) {
-      cb(new Error('Formato no permitido. Solo se aceptan archivos PDF, DOCX, MD o TXT.'));
+    const ext = getNormalizedExtension(file.originalname);
+    if (!isAllowedPermanentExtension(ext)) {
+      cb(new Error(`Formato no permitido. Se aceptan: ${PERMANENT_FORMAT_LABEL}.`));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+const uploadTemporary = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: config.uploadMaxBytes },
+  fileFilter: (_req, file, cb) => {
+    const ext = getNormalizedExtension(file.originalname);
+    if (!isAllowedTemporaryExtension(ext)) {
+      cb(new Error(`Formato no permitido. Se aceptan: ${TEMPORARY_FORMAT_LABEL}.`));
       return;
     }
     cb(null, true);
@@ -143,13 +207,16 @@ async function startServer() {
 
   // Health check
   app.get('/api/health', (_req, res) => {
+    const anythingLLMConfigured = Boolean(config.anythingLLM.baseUrl && config.anythingLLM.apiKey);
     res.json({
       status: 'ok',
-      engine: config.ollama.baseUrl ? 'ollama' : 'hybrid',
-      chatModel: config.ollama.chatModel,
-      embedModel: config.ollama.embedModel,
-      embedDimensions: config.ollama.embedDimensions,
-      numCtx: config.ollama.numCtx,
+      engine: anythingLLMConfigured ? 'anythingllm' : config.ollama.baseUrl ? 'ollama' : 'hybrid',
+      chatModel: anythingLLMConfigured ? config.anythingLLM.chatModel : config.ollama.chatModel,
+      embedModel: anythingLLMConfigured ? config.anythingLLM.embedModel : config.ollama.embedModel,
+      embedDimensions: anythingLLMConfigured
+        ? config.anythingLLM.embedDimensions
+        : config.ollama.embedDimensions,
+      numCtx: anythingLLMConfigured ? config.anythingLLM.numCtx : config.ollama.numCtx,
     });
   });
 
@@ -157,6 +224,22 @@ async function startServer() {
   app.get('/api/entities', (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     res.json({ entities: store.suggestEntities(q) });
+  });
+
+  // Listado público de temáticas (workspaces) disponibles para el registro
+  app.get('/api/workspaces', (_req, res) => {
+    const workspaces = store.listWorkspaces();
+    const documents = store.listDocuments();
+    res.json({
+      workspaces: workspaces.map((workspace) => ({
+        id: workspace.id,
+        name: workspace.name,
+        description: workspace.description ?? '',
+        documentCount: documents.filter(
+          (document) => document.status === 'ready' && document.workspaceId === workspace.id,
+        ).length,
+      })),
+    });
   });
 
   // Registro obligatorio de funcionario (Ley 1581 de 2012)
@@ -171,6 +254,12 @@ async function startServer() {
       return;
     }
 
+    const rawWorkspaceId = parsed.data.workspaceId?.trim() || null;
+    if (rawWorkspaceId && !store.findWorkspaceById(rawWorkspaceId)) {
+      res.status(400).json({ error: 'La temática de consulta seleccionada no es válida.' });
+      return;
+    }
+
     const ip = getClientIp(req);
     const { user, reused } = store.upsertUserByDocument({
       fullName: sanitizeTextInput(parsed.data.fullName),
@@ -178,6 +267,7 @@ async function startServer() {
       documentNumber: sanitizeTextInput(parsed.data.documentNumber),
       entity: sanitizeTextInput(parsed.data.entity),
       position: sanitizeTextInput(parsed.data.position),
+      workspaceId: rawWorkspaceId,
       consentAcceptedAt: new Date().toISOString(),
       consentIp: ip,
       consentVersion: config.consentVersion,
@@ -227,7 +317,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/workspace', requireAdmin, async (req: AuthedRequest, res) => {
+  app.post(['/api/admin/workspace', '/api/admin/workspaces'], requireAdmin, async (req: AuthedRequest, res) => {
     const parsed = createWorkspaceSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Datos inválidos', fieldErrors: parsed.error.flatten().fieldErrors });
@@ -268,6 +358,28 @@ async function startServer() {
       const message = error instanceof Error ? error.message : 'No fue posible crear el workspace.';
       res.status(502).json({ error: message });
     }
+  });
+
+  app.delete('/api/admin/workspaces/:id', requireAdmin, (req: AuthedRequest, res) => {
+    const { id } = req.params;
+    const workspace = store.findWorkspaceById(id);
+    if (!workspace) {
+      res.status(404).json({ error: 'Workspace no encontrado.' });
+      return;
+    }
+
+    store.deleteWorkspace(id);
+    store.addAuditLog({
+      adminId: req.session!.sub,
+      adminEmail: req.session!.email ?? null,
+      action: 'DELETE_WORKSPACE',
+      targetType: 'workspace',
+      targetId: id,
+      metadata: { name: workspace.name, slug: workspace.slug },
+      ipAddress: getClientIp(req),
+    });
+
+    res.json({ ok: true });
   });
 
   app.post('/api/admin/workspaces/:id/documents', requireAdmin, async (req: AuthedRequest, res) => {
@@ -337,32 +449,45 @@ async function startServer() {
     res.json({ workspace, assignedIds: documentIds, sync });
   });
 
-  // Documentos visibles (solo lectura de nombres/estado/referencia para contexto del funcionario)
-  app.get('/api/documents', requireUser, (_req, res) => {
+  // Documentos visibles: permanentes del workspace + temporales propios del usuario/chat
+  app.get('/api/documents', requireUser, (req: AuthedRequest, res) => {
+    const userId = req.session!.sub;
+    const conversationId =
+      typeof req.query.conversationId === 'string' && req.query.conversationId.trim()
+        ? req.query.conversationId.trim()
+        : null;
+    const user = store.findUserById(userId);
+
     const docs = store
       .listDocuments()
-      .filter((d) => d.status === 'ready')
-      .map((d) => ({
-        id: d.id,
-        name: d.name,
-        originalFilename: d.originalFilename,
-        mimeType: d.mimeType,
-        sourceKind: d.sourceKind ?? (d.originalFilename.toLowerCase().endsWith('.pdf') ? 'pdf' : 'md'),
-        citationReference: d.citationReference ?? null,
-        fileSizeBytes: d.fileSizeBytes,
-        chunkCount: d.chunkCount,
-        indexedAt: d.indexedAt,
-        uploadedBy: d.uploadedBy,
-        anythingLLMSyncError: d.anythingLLMSyncError ?? null,
-      }));
+      .filter((d) => {
+        if (d.status !== 'ready') return false;
+        const scope = d.scope ?? 'permanent';
+        if (scope === 'permanent') {
+          if (user?.workspaceId) {
+            return d.workspaceId === user.workspaceId || !d.workspaceId;
+          }
+          return true;
+        }
+        // Fuentes temporales: solo visibles para el funcionario que las subió
+        if (d.uploadedBy !== userId) return false;
+        if (conversationId && d.conversationId && d.conversationId !== conversationId) return false;
+        return true;
+      })
+      .map(sanitizeDocForUser);
+
     res.json({ documents: docs });
   });
 
   // Fragmentos indexados de una fuente para inspección estilo NotebookLM
-  app.get('/api/documents/:id/chunks', requireUser, (req, res) => {
+  app.get('/api/documents/:id/chunks', requireUser, (req: AuthedRequest, res) => {
     const doc = store.findDocumentById(req.params.id);
     if (!doc || doc.status !== 'ready') {
       res.status(404).json({ error: 'Fuente no encontrada.' });
+      return;
+    }
+    if ((doc.scope ?? 'permanent') === 'temporary' && doc.uploadedBy !== req.session!.sub) {
+      res.status(403).json({ error: 'No tienes acceso a esta fuente temporal.' });
       return;
     }
     const chunks = store.getChunksByDocumentId(doc.id).map((c) => ({
@@ -374,53 +499,54 @@ async function startServer() {
       content: c.content,
     }));
     res.json({
-      document: {
-        id: doc.id,
-        name: doc.name,
-        originalFilename: doc.originalFilename,
-        sourceKind: doc.sourceKind ?? (doc.originalFilename.toLowerCase().endsWith('.pdf') ? 'pdf' : 'md'),
-        citationReference: doc.citationReference ?? null,
-        chunkCount: doc.chunkCount,
-      },
+      document: sanitizeDocForUser(doc),
       chunks,
     });
   });
 
-  // Subir fuente PDF/DOCX/MD/TXT directamente desde el espacio de simulación estilo NotebookLM
-  app.post('/api/sources/upload', requireUser, upload.single('file'), async (req: AuthedRequest, res) => {
+  // Subir fuente TEMPORAL desde el chat ("alimentación temporal" — NO altera el workspace permanente)
+  app.post('/api/sources/upload', requireUser, uploadTemporary.single('file'), async (req: AuthedRequest, res) => {
     const file = req.file;
     if (!file) {
-      res.status(400).json({ error: 'Selecciona un archivo válido (PDF, DOCX, MD o TXT).' });
+      res.status(400).json({ error: `Selecciona un archivo válido: ${TEMPORARY_FORMAT_LABEL}.` });
       return;
     }
 
+    const rawConversationId =
+      typeof req.body?.conversationId === 'string' && req.body.conversationId.trim()
+        ? req.body.conversationId.trim()
+        : null;
+    if (rawConversationId) {
+      const convo = store.findConversationById(rawConversationId);
+      if (!convo || convo.userId !== req.session!.sub) {
+        res.status(404).json({ error: 'Conversación no encontrada.' });
+        return;
+      }
+    }
+
+    const safeFilename = sanitizeOriginalFilename(file.originalname);
     const displayName =
       typeof req.body?.name === 'string' && req.body.name.trim()
         ? sanitizeTextInput(req.body.name)
-        : file.originalname.replace(/\.[^.]+$/, '');
+        : safeFilename.replace(/\.[^.]+$/, '');
     const citationReference =
       typeof req.body?.citationReference === 'string' && req.body.citationReference.trim()
         ? sanitizeTextInput(req.body.citationReference).slice(0, 600)
         : null;
 
-    const ext = path.extname(file.originalname).toLowerCase();
-    const sourceKind: 'pdf' | 'docx' | 'md' | 'txt' =
-      ext === '.pdf' ? 'pdf' : ext === '.docx' ? 'docx' : ext === '.md' ? 'md' : 'txt';
-
+    const mimeType = resolveMimeType(safeFilename, file.mimetype);
+    const sourceKind = detectSourceKind(safeFilename);
     const checksum = crypto.createHash('sha256').update(file.buffer).digest('hex');
-    const existing = store.findDocumentByChecksum(checksum);
-    if (existing) {
-      res.status(409).json({
-        error: `Esta fuente ya se encuentra cargada como "${existing.name}".`,
-      });
-      return;
-    }
 
+    const storagePath = saveUploadedFile(file.buffer, safeFilename, 'temporary');
     const doc = store.createDocument({
       name: displayName,
-      originalFilename: file.originalname,
-      mimeType: file.mimetype || 'application/octet-stream',
+      originalFilename: safeFilename,
+      mimeType,
       sourceKind,
+      scope: 'temporary',
+      conversationId: rawConversationId,
+      storagePath,
       citationReference,
       fileSizeBytes: file.size,
       checksumSha256: checksum,
@@ -432,21 +558,41 @@ async function startServer() {
     });
 
     try {
-      const pages = await extractTextFromBuffer(file.buffer, doc.mimeType, doc.originalFilename);
-      if (pages.length === 0) {
-        store.deleteDocument(doc.id);
-        res.status(400).json({
-          error: 'El archivo no contiene texto extraíble (si es un PDF escaneado, requiere OCR).',
-        });
-        return;
+      let enrichedChunks: Array<{
+        chunkIndex: number;
+        content: string;
+        page: number | null;
+        section: string | null;
+        tokenCount: number;
+        embedding?: number[];
+      }> = [];
+
+      if (supportsLocalTextExtraction(safeFilename)) {
+        const pages = await extractTextFromBuffer(file.buffer, mimeType, safeFilename);
+        if (pages.length > 0) {
+          const chunks = chunkExtractedPages(pages);
+          const embeddings = await embedTextsWithAnythingLLM(chunks.map((c) => c.content));
+          enrichedChunks = chunks.map((c, idx) => ({
+            ...c,
+            embedding: embeddings?.[idx],
+          }));
+        }
       }
 
-      const chunks = chunkExtractedPages(pages);
-      const embeddings = await embedTextsWithAnythingLLM(chunks.map((c) => c.content));
-      const enrichedChunks = chunks.map((c, idx) => ({
-        ...c,
-        embedding: embeddings?.[idx],
-      }));
+      if (enrichedChunks.length === 0) {
+        const label = isImageExtension(safeFilename)
+          ? 'Imagen adjunta temporalmente para interpretación visual en esta conversación.'
+          : `Archivo temporal (${sourceKind.toUpperCase()}) conservado en su formato original para enviarse como adjunto de contexto en esta conversación.`;
+        enrichedChunks = [
+          {
+            chunkIndex: 0,
+            page: 1,
+            section: 'Alimentación temporal del chat',
+            tokenCount: Math.max(1, Math.ceil(label.length / 4)),
+            content: `${displayName} (${safeFilename}). ${label}`,
+          },
+        ];
+      }
 
       store.replaceChunksForDocument(doc.id, enrichedChunks);
       const updated = store.updateDocument(doc.id, {
@@ -454,40 +600,39 @@ async function startServer() {
         chunkCount: enrichedChunks.length,
         indexedAt: new Date().toISOString(),
       });
-      const sync = await syncDocumentsToAnythingLLM([updated!]);
 
+      // IMPORTANTE: Las fuentes del chat son TEMPORALES; NO se indexan permanentemente en AnythingLLM.
       res.status(201).json({
-        document: {
-          id: updated!.id,
-          name: updated!.name,
-          originalFilename: updated!.originalFilename,
-          mimeType: updated!.mimeType,
-          sourceKind: updated!.sourceKind,
-          citationReference: updated!.citationReference ?? null,
-          fileSizeBytes: updated!.fileSizeBytes,
-          chunkCount: updated!.chunkCount,
-          indexedAt: updated!.indexedAt,
-          uploadedBy: updated!.uploadedBy,
-          anythingLLMDocPath: updated!.anythingLLMDocPath,
-          anythingLLMSyncedAt: updated!.anythingLLMSyncedAt,
-          anythingLLMSyncError: updated!.anythingLLMSyncError,
-        },
-        sync,
+        document: sanitizeDocForUser(updated!),
+        sync: { total: 0, synced: 0, failed: 0, errors: [] },
       });
     } catch (err) {
-      console.error('[sources/upload] Error indexando fuente:', err);
+      console.error('[sources/upload] Error procesando fuente temporal:', err);
+      deleteStoredFile(storagePath);
       store.deleteDocument(doc.id);
       res.status(500).json({
-        error: 'No fue posible procesar el archivo. Verifica que no esté corrupto o protegido con contraseña.',
+        error: 'No fue posible procesar el archivo temporal. Verifica que no esté corrupto o protegido con contraseña.',
       });
     }
   });
 
-  // Agregar una referencia bibliográfica con texto o extracto directo
+  // Agregar una referencia bibliográfica TEMPORAL desde el chat
   app.post('/api/sources/reference', requireUser, async (req: AuthedRequest, res) => {
     const rawTitle = typeof req.body?.title === 'string' ? sanitizeTextInput(req.body.title) : '';
     const rawCitation = typeof req.body?.citationReference === 'string' ? sanitizeTextInput(req.body.citationReference) : '';
     const rawContent = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    const rawConversationId =
+      typeof req.body?.conversationId === 'string' && req.body.conversationId.trim()
+        ? req.body.conversationId.trim()
+        : null;
+
+    if (rawConversationId) {
+      const convo = store.findConversationById(rawConversationId);
+      if (!convo || convo.userId !== req.session!.sub) {
+        res.status(404).json({ error: 'Conversación no encontrada.' });
+        return;
+      }
+    }
 
     if (rawTitle.length < 3) {
       res.status(400).json({ error: 'Ingresa un título de al menos 3 caracteres para la referencia.' });
@@ -501,13 +646,6 @@ async function startServer() {
     const safeContent = rawContent.slice(0, 200000);
     const buffer = Buffer.from(safeContent, 'utf8');
     const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
-    const existing = store.findDocumentByChecksum(checksum);
-    if (existing) {
-      res.status(409).json({
-        error: `Este contenido ya está guardado como "${existing.name}".`,
-      });
-      return;
-    }
 
     const slug = rawTitle
       .toLowerCase()
@@ -522,6 +660,9 @@ async function startServer() {
       originalFilename: `${slug}.txt`,
       mimeType: 'text/plain',
       sourceKind: 'reference',
+      scope: 'temporary',
+      conversationId: rawConversationId,
+      storagePath: null,
       citationReference: rawCitation ? rawCitation.slice(0, 600) : null,
       fileSizeBytes: buffer.length,
       checksumSha256: checksum,
@@ -533,7 +674,7 @@ async function startServer() {
     });
 
     try {
-      const pages = [{ page: 1, section: 'Referencia bibliográfica', text: safeContent }];
+      const pages = [{ page: 1, section: 'Referencia temporal del chat', text: safeContent }];
       const chunks = chunkExtractedPages(pages);
       const embeddings = await embedTextsWithAnythingLLM(chunks.map((c) => c.content));
       const enrichedChunks = chunks.map((c, idx) => ({
@@ -547,45 +688,37 @@ async function startServer() {
         chunkCount: enrichedChunks.length,
         indexedAt: new Date().toISOString(),
       });
-      const sync = await syncDocumentsToAnythingLLM([updated!]);
 
       res.status(201).json({
-        document: {
-          id: updated!.id,
-          name: updated!.name,
-          originalFilename: updated!.originalFilename,
-          mimeType: updated!.mimeType,
-          sourceKind: updated!.sourceKind,
-          citationReference: updated!.citationReference ?? null,
-          fileSizeBytes: updated!.fileSizeBytes,
-          chunkCount: updated!.chunkCount,
-          indexedAt: updated!.indexedAt,
-          uploadedBy: updated!.uploadedBy,
-          anythingLLMDocPath: updated!.anythingLLMDocPath,
-          anythingLLMSyncedAt: updated!.anythingLLMSyncedAt,
-          anythingLLMSyncError: updated!.anythingLLMSyncError,
-        },
-        sync,
+        document: sanitizeDocForUser(updated!),
+        sync: { total: 0, synced: 0, failed: 0, errors: [] },
       });
     } catch (err) {
-      console.error('[sources/reference] Error indexando referencia:', err);
+      console.error('[sources/reference] Error guardando referencia temporal:', err);
       store.deleteDocument(doc.id);
-      res.status(500).json({ error: 'No fue posible guardar la referencia bibliográfica.' });
+      res.status(500).json({ error: 'No fue posible guardar la referencia temporal.' });
     }
   });
 
-  // Eliminar una fuente agregada por el usuario actual
+  // Eliminar una fuente temporal agregada por el usuario actual
   app.delete('/api/sources/:id', requireUser, (req: AuthedRequest, res) => {
     const doc = store.findDocumentById(req.params.id);
     if (!doc) {
       res.status(404).json({ error: 'Fuente no encontrada.' });
       return;
     }
-    if (doc.uploadedBy !== req.session!.sub) {
-      res.status(403).json({ error: 'Solo puedes eliminar las fuentes que tú agregaste.' });
+    if ((doc.scope ?? 'permanent') !== 'temporary') {
+      res.status(403).json({
+        error: 'Las fuentes permanentes del workspace solo pueden ser eliminadas por un administrador.',
+      });
       return;
     }
-    store.deleteDocument(doc.id);
+    if (doc.uploadedBy !== req.session!.sub) {
+      res.status(403).json({ error: 'Solo puedes eliminar las fuentes temporales que tú agregaste.' });
+      return;
+    }
+    const removed = store.deleteDocument(doc.id);
+    deleteStoredFile(removed?.storagePath);
     res.json({ ok: true });
   });
 
@@ -612,15 +745,18 @@ async function startServer() {
   });
 
   app.delete('/api/conversations/:id', requireUser, (req: AuthedRequest, res) => {
-    const ok = store.deleteConversation(req.params.id, req.session!.sub);
-    if (!ok) {
+    const result = store.deleteConversation(req.params.id, req.session!.sub);
+    if (!result.deleted) {
       res.status(404).json({ error: 'Conversación no encontrada.' });
       return;
+    }
+    for (const filePath of result.tempStoragePaths) {
+      deleteStoredFile(filePath);
     }
     res.json({ ok: true });
   });
 
-  // Chat RAG con streaming SSE
+  // Chat RAG con streaming SSE (adjunta fuentes temporales sin modificar el workspace permanente)
   app.post('/api/conversations/:id/messages', requireUser, chatLimiter, async (req: AuthedRequest, res) => {
     const convo = store.findConversationById(req.params.id);
     if (!convo || convo.userId !== req.session!.sub) {
@@ -634,19 +770,36 @@ async function startServer() {
       return;
     }
 
+    const userId = req.session!.sub;
+    const user = store.findUserById(userId);
+    const assignedWorkspace = user?.workspaceId ? store.findWorkspaceById(user.workspaceId) : undefined;
+    const targetWorkspaceSlug = assignedWorkspace?.slug ?? config.anythingLLM.chatModel;
+
     const question = sanitizeTextInput(parsed.data.content);
-    const documentIds: string[] | undefined = Array.isArray(req.body?.documentIds)
+    const requestedDocIds: string[] | undefined = Array.isArray(req.body?.documentIds)
       ? req.body.documentIds.filter((id: unknown): id is string => typeof id === 'string')
       : undefined;
-    const readyDocumentIds = new Set(
-      store.listDocuments()
-        .filter((document) => document.status === 'ready')
-        .map((document) => document.id),
-    );
-    const hasLocalSources =
-      documentIds === undefined
-        ? readyDocumentIds.size > 0
-        : documentIds.some((id) => readyDocumentIds.has(id));
+
+    // Filtrar estrictamente los documentos permitidos para este usuario
+    const accessibleDocs = store.listDocuments().filter((d) => {
+      if (d.status !== 'ready') return false;
+      if ((d.scope ?? 'permanent') === 'temporary') {
+        return d.uploadedBy === userId;
+      }
+      return true;
+    });
+    const accessibleMap = new Map(accessibleDocs.map((d) => [d.id, d]));
+
+    const effectiveDocIds =
+      requestedDocIds === undefined
+        ? accessibleDocs.map((d) => d.id)
+        : requestedDocIds.filter((id) => accessibleMap.has(id));
+
+    const selectedTempDocs = effectiveDocIds
+      .map((id) => accessibleMap.get(id))
+      .filter((d): d is DocumentRecord => Boolean(d && d.scope === 'temporary'));
+
+    const hasLocalSources = effectiveDocIds.length > 0;
     const hasWorkspaceSources = Boolean(config.anythingLLM.baseUrl && config.anythingLLM.apiKey);
     const history = store.listMessagesByConversation(convo.id);
 
@@ -685,7 +838,7 @@ async function startServer() {
         conversationId: convo.id,
         role: 'assistant',
         content:
-          'No hay fuentes disponibles para consultar. Agrega una fuente local o configura el workspace de AnythingLLM.',
+          'No hay fuentes disponibles para consultar. Agrega una fuente temporal en el chat o solicita al administrador cargar documentos en el workspace.',
         sources: [],
       });
       sendEvent('done', { message: assistantMessage });
@@ -694,29 +847,51 @@ async function startServer() {
     }
 
     sendEvent('status', {
-      message: hasLocalSources
-        ? 'Consultando el workspace de AnythingLLM y las fuentes locales seleccionadas...'
-        : 'Consultando las fuentes del workspace de AnythingLLM...',
+      message:
+        selectedTempDocs.length > 0
+          ? `Consultando el workspace y ${selectedTempDocs.length} archivo(s) temporal(es)...`
+          : hasLocalSources
+            ? 'Consultando el workspace de AnythingLLM y las fuentes seleccionadas...'
+            : 'Consultando las fuentes del workspace de AnythingLLM...',
     });
 
     try {
-      const sources = await retrieveRelevantChunks(question, 6, documentIds);
-      sendEvent('sources', { sources });
+      const localSources = await retrieveRelevantChunks(question, 6, effectiveDocIds);
+      let combinedSources: SourceCitation[] = [...localSources];
+      sendEvent('sources', { sources: combinedSources });
+
+      const { attachments } =
+        hasWorkspaceSources && selectedTempDocs.length > 0
+          ? buildTemporaryAttachments(selectedTempDocs)
+          : { attachments: [] };
 
       await streamRagAnswer({
         question,
         history,
-        sources,
+        sources: localSources,
+        workspaceSlug: targetWorkspaceSlug,
+        sessionId: convo.id,
+        attachments,
         signal: controller.signal,
         callbacks: {
           onStatus: (message) => sendEvent('status', { message }),
           onDelta: (text) => sendEvent('delta', { text }),
+          onSources: (nativeSources) => {
+            const seen = new Set(combinedSources.map((s) => `${s.documentName}:${s.excerpt.slice(0, 80)}`));
+            const additions = nativeSources.filter(
+              (s) => !seen.has(`${s.documentName}:${s.excerpt.slice(0, 80)}`),
+            );
+            if (additions.length > 0) {
+              combinedSources = [...combinedSources, ...additions];
+              sendEvent('sources', { sources: combinedSources });
+            }
+          },
           onDone: (fullText) => {
             const assistantMessage = store.addMessage({
               conversationId: convo.id,
               role: 'assistant',
               content: fullText,
-              sources,
+              sources: combinedSources,
             });
             sendEvent('done', { message: assistantMessage });
             res.end();
@@ -807,12 +982,23 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/admin/anythingllm/accepted-file-types', requireAdmin, async (_req, res) => {
+    const remoteTypes = await getAcceptedFileTypes();
+    res.json({
+      permanentExtensions: [...ALLOWED_PERMANENT_EXTENSIONS],
+      temporaryExtensions: [...ALLOWED_TEMPORARY_EXTENSIONS],
+      anythingLLMTypes: remoteTypes,
+    });
+  });
+
   app.get('/api/admin/documents', requireAdmin, (_req, res) => {
-    res.json({ documents: store.listDocuments() });
+    res.json({ documents: store.listDocuments().map(sanitizeDocForAdmin) });
   });
 
   app.post('/api/admin/documents/sync-anythingllm', requireAdmin, async (req: AuthedRequest, res) => {
-    const documents = store.listDocuments().filter((document) => document.status === 'ready');
+    const documents = store
+      .listDocuments()
+      .filter((document) => document.status === 'ready' && (document.scope ?? 'permanent') === 'permanent');
     const groups = new Map<string, DocumentRecord[]>();
     const invalidWorkspaceDocuments: DocumentRecord[] = [];
     for (const document of documents) {
@@ -858,31 +1044,51 @@ async function startServer() {
     res.json({ sync });
   });
 
-  app.post('/api/admin/documents', requireAdmin, upload.single('file'), async (req: AuthedRequest, res) => {
+  // Carga de documento PERMANENTE al workspace en su formato original (PDF, Word, Excel, PowerPoint, etc.)
+  app.post('/api/admin/documents', requireAdmin, uploadPermanent.single('file'), async (req: AuthedRequest, res) => {
     const file = req.file;
     if (!file) {
-      res.status(400).json({ error: 'Selecciona un archivo válido (PDF, DOCX, MD o TXT).' });
+      res.status(400).json({ error: `Selecciona un archivo válido: ${PERMANENT_FORMAT_LABEL}.` });
       return;
     }
 
+    const rawWorkspaceId =
+      typeof req.body?.workspaceId === 'string' && req.body.workspaceId.trim()
+        ? req.body.workspaceId.trim()
+        : null;
+    const targetWorkspace = rawWorkspaceId ? store.findWorkspaceById(rawWorkspaceId) : undefined;
+    if (rawWorkspaceId && !targetWorkspace) {
+      res.status(404).json({ error: 'El workspace seleccionado no existe.' });
+      return;
+    }
+
+    const safeFilename = sanitizeOriginalFilename(file.originalname);
     const displayName =
       typeof req.body?.name === 'string' && req.body.name.trim()
         ? sanitizeTextInput(req.body.name)
-        : file.originalname.replace(/\.[^.]+$/, '');
+        : safeFilename.replace(/\.[^.]+$/, '');
 
     const checksum = crypto.createHash('sha256').update(file.buffer).digest('hex');
     const existing = store.findDocumentByChecksum(checksum);
-    if (existing) {
+    if (existing && (existing.scope ?? 'permanent') === 'permanent') {
       res.status(409).json({
         error: `Este documento ya se encuentra cargado como "${existing.name}".`,
       });
       return;
     }
 
+    const mimeType = resolveMimeType(safeFilename, file.mimetype);
+    const sourceKind = detectSourceKind(safeFilename);
+    const storagePath = saveUploadedFile(file.buffer, safeFilename, 'permanent');
+
     const doc = store.createDocument({
       name: displayName,
-      originalFilename: file.originalname,
-      mimeType: file.mimetype || 'application/octet-stream',
+      originalFilename: safeFilename,
+      mimeType,
+      sourceKind,
+      scope: 'permanent',
+      storagePath,
+      workspaceId: targetWorkspace?.id ?? null,
       fileSizeBytes: file.size,
       checksumSha256: checksum,
       status: 'processing',
@@ -893,22 +1099,51 @@ async function startServer() {
     });
 
     try {
-      const pages = await extractTextFromBuffer(file.buffer, doc.mimeType, doc.originalFilename);
-      if (pages.length === 0) {
-        const updated = store.updateDocument(doc.id, {
-          status: 'needs_ocr',
-          errorMessage: 'El archivo no contiene texto extraíble (posiblemente es un documento escaneado).',
-        });
-        res.status(201).json({ document: updated });
-        return;
+      let enrichedChunks: Array<{
+        chunkIndex: number;
+        content: string;
+        page: number | null;
+        section: string | null;
+        tokenCount: number;
+        embedding?: number[];
+      }> = [];
+
+      if (supportsLocalTextExtraction(safeFilename)) {
+        const pages = await extractTextFromBuffer(file.buffer, mimeType, safeFilename);
+        if (pages.length === 0 && getNormalizedExtension(safeFilename) === '.pdf') {
+          // Conservamos el archivo original igualmente porque AnythingLLM puede aplicar OCR/parseo avanzado
+          const note = `PDF original "${safeFilename}" almacenado para procesamiento e indexación en AnythingLLM.`;
+          enrichedChunks = [
+            {
+              chunkIndex: 0,
+              page: 1,
+              section: 'Archivo original',
+              tokenCount: Math.max(1, Math.ceil(note.length / 4)),
+              content: note,
+            },
+          ];
+        } else if (pages.length > 0) {
+          const chunks = chunkExtractedPages(pages);
+          const embeddings = await embedTextsWithAnythingLLM(chunks.map((c) => c.content));
+          enrichedChunks = chunks.map((c, idx) => ({
+            ...c,
+            embedding: embeddings?.[idx],
+          }));
+        }
       }
 
-      const chunks = chunkExtractedPages(pages);
-      const embeddings = await embedTextsWithAnythingLLM(chunks.map((c) => c.content));
-      const enrichedChunks = chunks.map((c, idx) => ({
-        ...c,
-        embedding: embeddings?.[idx],
-      }));
+      if (enrichedChunks.length === 0) {
+        const note = `Documento permanente en formato original ${sourceKind.toUpperCase()} ("${safeFilename}"). Conservado íntegro y enviado a AnythingLLM para lectura e indexación completa.`;
+        enrichedChunks = [
+          {
+            chunkIndex: 0,
+            page: 1,
+            section: 'Archivo original',
+            tokenCount: Math.max(1, Math.ceil(note.length / 4)),
+            content: note,
+          },
+        ];
+      }
 
       store.replaceChunksForDocument(doc.id, enrichedChunks);
       const updated = store.updateDocument(doc.id, {
@@ -916,7 +1151,9 @@ async function startServer() {
         chunkCount: enrichedChunks.length,
         indexedAt: new Date().toISOString(),
       });
-      const sync = await syncDocumentsToAnythingLLM([updated!]);
+
+      const targetSlug = targetWorkspace?.slug ?? config.anythingLLM.chatModel;
+      const sync = await syncDocumentsToAnythingLLM([updated!], targetSlug);
 
       store.addAuditLog({
         adminId: req.session!.sub,
@@ -924,18 +1161,25 @@ async function startServer() {
         action: 'DOCUMENT_UPLOADED',
         targetType: 'document',
         targetId: doc.id,
-        metadata: { name: doc.name, chunks: enrichedChunks.length, anythingLLMSynced: sync.failed === 0 },
+        metadata: {
+          name: doc.name,
+          format: sourceKind,
+          scope: 'permanent',
+          workspaceSlug: targetSlug,
+          chunks: enrichedChunks.length,
+          anythingLLMSynced: sync.failed === 0,
+        },
         ipAddress: getClientIp(req),
       });
 
-      res.status(201).json({ document: updated, sync });
+      res.status(201).json({ document: sanitizeDocForAdmin(updated!), sync });
     } catch (err) {
       console.error('[documents/upload] Error indexando:', err);
       const updated = store.updateDocument(doc.id, {
         status: 'failed',
         errorMessage: 'No fue posible procesar el archivo. Verifica que no esté corrupto o protegido con contraseña.',
       });
-      res.status(500).json({ error: updated?.errorMessage, document: updated });
+      res.status(500).json({ error: updated?.errorMessage, document: updated ? sanitizeDocForAdmin(updated) : undefined });
     }
   });
 
@@ -1074,20 +1318,31 @@ async function startServer() {
     },
   );
 
-  app.delete('/api/admin/documents/:id', requireAdmin, (req: AuthedRequest, res) => {
+  app.delete('/api/admin/documents/:id', requireAdmin, async (req: AuthedRequest, res) => {
     const doc = store.findDocumentById(req.params.id);
     if (!doc) {
       res.status(404).json({ error: 'Documento no encontrado.' });
       return;
     }
-    store.deleteDocument(doc.id);
+
+    const removed = store.deleteDocument(doc.id);
+    deleteStoredFile(removed?.storagePath);
+
+    if ((doc.scope ?? 'permanent') === 'permanent' && doc.anythingLLMDocPath) {
+      const workspace = doc.workspaceId ? store.findWorkspaceById(doc.workspaceId) : undefined;
+      if (workspace) {
+        await removeDocumentFromWorkspace(workspace.slug, doc.anythingLLMDocPath);
+      }
+      await removeAnythingLLMDocuments([doc.anythingLLMDocPath]);
+    }
+
     store.addAuditLog({
       adminId: req.session!.sub,
       adminEmail: req.session!.email ?? null,
       action: 'DOCUMENT_DELETED',
       targetType: 'document',
       targetId: doc.id,
-      metadata: { name: doc.name },
+      metadata: { name: doc.name, scope: doc.scope ?? 'permanent' },
       ipAddress: getClientIp(req),
     });
     res.json({ ok: true });

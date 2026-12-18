@@ -5,13 +5,22 @@ import type { AnythingLLMSyncResult, ReadyDocument } from '../types';
 
 interface AddSourceModalProps {
   open: boolean;
+  conversationId?: string | null;
   onClose: () => void;
   onAdded: (doc: ReadyDocument, sync: AnythingLLMSyncResult) => void;
 }
 
+const TEMPORARY_ACCEPT =
+  '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.md,.html,.htm,.json,.xml,.rtf,.odt,.ods,.odp,.epub,.png,.jpg,.jpeg,.webp,.gif';
+
 type ModalTab = 'file' | 'reference';
 
-export function AddSourceModal({ open, onClose, onAdded }: AddSourceModalProps) {
+export function AddSourceModal({
+  open,
+  conversationId,
+  onClose,
+  onAdded,
+}: AddSourceModalProps) {
   const [tab, setTab] = useState<ModalTab>('file');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [docName, setDocName] = useState('');
@@ -34,17 +43,22 @@ export function AddSourceModal({ open, onClose, onAdded }: AddSourceModalProps) 
   async function handleFileSubmit(e: FormEvent) {
     e.preventDefault();
     if (!selectedFile) {
-      setErrorMsg('Selecciona un archivo PDF, DOCX, MD o TXT.');
+      setErrorMsg('Selecciona un archivo PDF, Word, Excel, PowerPoint, texto o imagen.');
       return;
     }
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const res = await api.uploadSource(selectedFile, docName, citationRef);
+      const res = await api.uploadSource(
+        selectedFile,
+        docName,
+        citationRef,
+        conversationId ?? undefined,
+      );
       onAdded(res.document, res.sync);
       resetAndClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'No fue posible indexar el archivo.');
+      setErrorMsg(err instanceof Error ? err.message : 'No fue posible adjuntar el archivo temporal.');
     } finally {
       setSubmitting(false);
     }
@@ -67,11 +81,12 @@ export function AddSourceModal({ open, onClose, onAdded }: AddSourceModalProps) 
         title: docName.trim(),
         citationReference: citationRef.trim(),
         content: refContent.trim(),
+        conversationId: conversationId ?? undefined,
       });
       onAdded(res.document, res.sync);
       resetAndClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'No fue posible guardar la referencia.');
+      setErrorMsg(err instanceof Error ? err.message : 'No fue posible guardar la referencia temporal.');
     } finally {
       setSubmitting(false);
     }
@@ -88,10 +103,10 @@ export function AddSourceModal({ open, onClose, onAdded }: AddSourceModalProps) 
         <div className="flex items-center justify-between border-b border-[#D8E0EA] px-6 py-4 dark:border-slate-800">
           <div>
             <h2 id="add-source-title" className="text-base font-bold text-[#002E6D] dark:text-white">
-              Agregar fuente bibliográfica
+              Adjuntar fuente temporal al chat
             </h2>
             <p className="mt-0.5 text-xs text-[#808080] dark:text-slate-400">
-              Las fuentes que agregues aquí son opcionales; el workspace de AnythingLLM sigue siendo la base de consulta.
+              Alimentación temporal: se usa solo en esta conversación y no se guarda de forma permanente en el workspace.
             </p>
           </div>
           <button
@@ -148,15 +163,17 @@ export function AddSourceModal({ open, onClose, onAdded }: AddSourceModalProps) 
               >
                 <FileText className="mb-2 h-7 w-7 text-[#0F62AC] dark:text-[#69D4FF]" />
                 <span className="text-sm font-semibold text-[#002E6D] dark:text-white">
-                  {selectedFile ? selectedFile.name : 'Selecciona un archivo PDF, DOCX, MD o TXT'}
+                  {selectedFile
+                    ? selectedFile.name
+                    : 'Selecciona PDF, Word, Excel, PowerPoint, texto o imagen'}
                 </span>
                 <span className="mt-1 text-xs text-[#808080] dark:text-slate-400">
-                  Tamaño máximo 20 MB · Se indexa automáticamente por páginas
+                  Máx. 20 MB · Uso temporal en este chat (enviado como adjunto a AnythingLLM)
                 </span>
                 <input
                   id="source-file-input"
                   type="file"
-                  accept=".pdf,.docx,.md,.txt"
+                  accept={TEMPORARY_ACCEPT}
                   className="sr-only"
                   onChange={(e) => {
                     const f = e.target.files?.[0] ?? null;

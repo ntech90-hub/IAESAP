@@ -63,7 +63,7 @@ export const registrationSchema = z
       .trim()
       .min(2, 'Indica tu cargo.')
       .max(150, 'El cargo es demasiado largo.'),
-    workspaceId: z.string().min(1, 'Debes seleccionar un workspace de referencia.'),
+    workspaceId: z.string().trim().max(120).optional(),
     consentAccepted: z.literal(true, {
       error: 'Debes aceptar la política de tratamiento de datos personales (Ley 1581 de 2012).',
     }),

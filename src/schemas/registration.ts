@@ -43,6 +43,7 @@ export const registrationFormSchema = z
     documentNumber: z.string().trim().min(5, 'El número es demasiado corto.').max(20),
     entity: z.string().trim().min(2, 'Indica el nombre de la entidad.').max(200),
     position: z.string().trim().min(2, 'Indica tu cargo actual.').max(150),
+    workspaceId: z.string().trim().max(120).optional(),
     consentAccepted: z.boolean().refine((val) => val === true, {
       message: 'Debes aceptar el tratamiento de datos personales para continuar.',
     }),

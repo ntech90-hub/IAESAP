@@ -159,29 +159,28 @@ export function ChatView({
 
   async function loadInitialData() {
     try {
-      const [convRes, docRes] = await Promise.all([
-        api.getConversations(),
-        api.getReadyDocuments(),
-      ]);
+      const convRes = await api.getConversations();
       setConversations(convRes.conversations);
-      setDocuments(docRes.documents);
-      setSelectedDocIds(docRes.documents.map((d) => d.id));
 
-      const targetId =
+      let targetId =
         initialConversationId && convRes.conversations.some((c) => c.id === initialConversationId)
           ? initialConversationId
           : convRes.conversations[0]?.id ?? null;
 
-      if (targetId) {
-        setActiveId(targetId);
-        const msgRes = await api.getMessages(targetId);
-        setMessages(msgRes.messages);
-      } else {
+      if (!targetId) {
         const created = await api.createConversation('Nueva conversación');
         setConversations([created.conversation]);
-        setActiveId(created.conversation.id);
+        targetId = created.conversation.id;
         setMessages([]);
+      } else {
+        const msgRes = await api.getMessages(targetId);
+        setMessages(msgRes.messages);
       }
+
+      setActiveId(targetId);
+      const docRes = await api.getReadyDocuments(targetId);
+      setDocuments(docRes.documents);
+      setSelectedDocIds(docRes.documents.map((d) => d.id));
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'No fue posible cargar tus conversaciones.',
@@ -203,15 +202,11 @@ export function ChatView({
     }
   }
 
-  function handleSourceAdded(newDoc: ReadyDocument, sync: AnythingLLMSyncResult) {
+  function handleSourceAdded(newDoc: ReadyDocument, _sync: AnythingLLMSyncResult) {
     setDocuments((prev) => [newDoc, ...prev]);
     setSelectedDocIds((prev) => [...prev, newDoc.id]);
     setViewerTarget({ kind: 'document', documentId: newDoc.id, documentName: newDoc.name });
-    setErrorMsg(
-      sync.failed > 0
-        ? `La fuente quedó registrada en la aplicación, pero no se sincronizó con AnythingLLM: ${sync.errors[0]?.error ?? 'error desconocido'}.`
-        : null,
-    );
+    setErrorMsg(null);
   }
 
   async function handleDeleteSource(doc: ReadyDocument) {
@@ -238,8 +233,13 @@ export function ChatView({
     setSidebarOpen(false);
     setErrorMsg(null);
     try {
-      const res = await api.getMessages(id);
+      const [res, docRes] = await Promise.all([
+        api.getMessages(id),
+        api.getReadyDocuments(id),
+      ]);
       setMessages(res.messages);
+      setDocuments(docRes.documents);
+      setSelectedDocIds(docRes.documents.map((d) => d.id));
     } catch {
       setErrorMsg('No se pudo cargar el historial de esta conversación.');
     }
@@ -254,6 +254,9 @@ export function ChatView({
       setMessages([]);
       setSidebarOpen(false);
       setErrorMsg(null);
+      const docRes = await api.getReadyDocuments(res.conversation.id);
+      setDocuments(docRes.documents);
+      setSelectedDocIds(docRes.documents.map((d) => d.id));
     } catch {
       setErrorMsg('No fue posible crear una nueva conversación.');
     }
@@ -447,7 +450,7 @@ export function ChatView({
                 className="flex w-full items-center justify-center gap-2 rounded-md bg-[#0F62AC] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#002E6D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3C8CDC]"
               >
                 <Plus className="h-4 w-4" />
-                Agregar PDF o referencia
+                Adjuntar fuente temporal
               </button>
 
               {documents.length > 0 && (
@@ -471,7 +474,8 @@ export function ChatView({
                 {documents.map((doc) => {
                   const checked = selectedDocIds.includes(doc.id);
                   const isRef = doc.sourceKind === 'reference';
-                  const canDelete = doc.uploadedBy === user.id;
+                  const isTemp = doc.scope === 'temporary';
+                  const canDelete = isTemp && doc.uploadedBy === user.id;
 
                   return (
                     <li
@@ -519,8 +523,17 @@ export function ChatView({
                           )}
 
                           <div className="mt-1.5 flex items-center justify-between text-[10px] text-[#808080] dark:text-slate-500">
-                            <span className="uppercase tracking-wide font-semibold">
-                              {doc.sourceKind ?? 'DOC'} · {doc.chunkCount} frag.
+                            <span className="flex items-center gap-1.5 uppercase tracking-wide font-semibold">
+                              <span>{doc.sourceKind ?? 'DOC'}</span>
+                              <span
+                                className={
+                                  isTemp
+                                    ? 'rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : 'rounded bg-[#0F62AC]/10 px-1.5 py-0.5 text-[9px] font-bold text-[#0F62AC] dark:bg-[#3C8CDC]/20 dark:text-[#69D4FF]'
+                                }
+                              >
+                                {isTemp ? 'Temporal' : 'Permanente'}
+                              </span>
                             </span>
                             <div className="flex items-center gap-1">
                               <button
@@ -904,9 +917,10 @@ export function ChatView({
         }
       />
 
-      {/* Modal para subir PDF o agregar referencia bibliográfica */}
+      {/* Modal para adjuntar archivo o referencia TEMPORAL al chat */}
       <AddSourceModal
         open={addSourceOpen}
+        conversationId={activeId}
         onClose={() => setAddSourceOpen(false)}
         onAdded={handleSourceAdded}
       />

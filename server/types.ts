@@ -2,6 +2,28 @@ export type DocumentType = 'CC' | 'CE' | 'TI' | 'PA' | 'PEP' | 'PPT' | 'NIT';
 export type MessageRole = 'user' | 'assistant' | 'system';
 export type DocumentStatus = 'pending' | 'processing' | 'ready' | 'needs_ocr' | 'failed';
 export type AdminRole = 'superadmin' | 'admin';
+export type DocumentScope = 'permanent' | 'temporary';
+export type DocumentSourceKind =
+  | 'pdf'
+  | 'docx'
+  | 'doc'
+  | 'xlsx'
+  | 'xls'
+  | 'pptx'
+  | 'ppt'
+  | 'csv'
+  | 'md'
+  | 'txt'
+  | 'html'
+  | 'json'
+  | 'xml'
+  | 'rtf'
+  | 'odt'
+  | 'ods'
+  | 'odp'
+  | 'epub'
+  | 'image'
+  | 'reference';
 
 export interface AdminRecord {
   id: string;
@@ -22,6 +44,7 @@ export interface UserRecord {
   documentNumber: string;
   entity: string;
   position: string;
+  workspaceId?: string | null;
   consentAcceptedAt: string;
   consentIp: string;
   consentVersion: string;
@@ -70,7 +93,10 @@ export interface DocumentRecord {
   name: string;
   originalFilename: string;
   mimeType: string;
-  sourceKind?: 'pdf' | 'docx' | 'doc' | 'xlsx' | 'md' | 'txt' | 'reference';
+  sourceKind?: DocumentSourceKind;
+  scope?: DocumentScope;
+  conversationId?: string | null;
+  storagePath?: string | null;
   citationReference?: string | null;
   fileSizeBytes: number;
   checksumSha256: string;

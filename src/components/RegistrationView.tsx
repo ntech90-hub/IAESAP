@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Moon, Sun, ShieldCheck, BookOpen, FileText, Layers3 } from 'lucide-react';
+import { Moon, Sun, ShieldCheck, BookOpen, FileText } from 'lucide-react';
 import {
   DOCUMENT_TYPE_OPTIONS,
   registrationFormSchema,
@@ -12,7 +12,7 @@ import {
 import { api } from '../services/api';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 import { EsapLogo } from './EsapLogo';
-import type { ConversationItem, UserProfile } from '../types';
+import type { ConversationItem, PublicWorkspace, UserProfile } from '../types';
 
 interface RegistrationViewProps {
   darkMode: boolean;
@@ -31,6 +31,7 @@ export function RegistrationView({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [entitySuggestions, setEntitySuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [workspaces, setWorkspaces] = useState<PublicWorkspace[]>([]);
 
   const {
     register,
@@ -75,17 +76,19 @@ export function RegistrationView({
   }, [entityQuery]);
 
   useEffect(() => {
+    let active = true;
     api
-      .getAdminWorkspaces()
+      .getPublicWorkspaces()
       .then((res) => {
-        setWorkspaces(res.workspaces || []);
+        if (active) setWorkspaces(res.workspaces ?? []);
       })
       .catch(() => {
-        console.error('Error cargando workspaces');
+        if (active) setWorkspaces([]);
       });
+    return () => {
+      active = false;
+    };
   }, []);
-
-  const [workspaces, setWorkspaces] = useState<any[]>([]);
 
   const onSubmit = async (values: RegistrationFormValues) => {
     setSubmitError(null);
@@ -125,7 +128,7 @@ export function RegistrationView({
         </div>
       </header>
 
-      <main className="mx-auto grid w-full flex-1 max-w-6xl gap-12 px-6 py-12 lg:grid-cols-1 lg:items-start lg:py-16">
+      <main className="mx-auto grid w-full flex-1 max-w-6xl gap-12 px-6 py-12 lg:grid-cols-12 lg:items-start lg:py-16">
         <section className="space-y-6 lg:col-span-5">
           <p className="text-xs font-bold tracking-wide text-[#0F62AC] dark:text-[#69D4FF]">
             Escuela Superior de Administración Pública · Colombia
@@ -312,28 +315,30 @@ export function RegistrationView({
               )}
             </div>
 
-            <div className="mt-4 space-y-4">
-              <label htmlFor="workspaceId" className="mb-1.5 block text-sm font-medium">
-                Temática de Consulta
-              </label>
-              <select
-                id="workspaceId"
-                {...register('workspaceId')}
-                className="w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                <option value="">Selecciona una temática...</option>
-                {workspaces.map((ws) => (
-                  <option key={ws.id} value={ws.id}>
-                    {ws.name}
-                  </option>
-                ))}
-              </select>
-              {errors.workspaceId && (
-                <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
-                  {errors.workspaceId.message}
-                </p>
-              )}
-            </div>
+            {workspaces.length > 0 && (
+              <div>
+                <label htmlFor="workspaceId" className="mb-1.5 block text-sm font-medium">
+                  Temática de consulta (opcional)
+                </label>
+                <select
+                  id="workspaceId"
+                  {...register('workspaceId')}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  <option value="">Todas las fuentes disponibles...</option>
+                  {workspaces.map((ws) => (
+                    <option key={ws.id} value={ws.id}>
+                      {ws.name} ({ws.documentCount} doc.)
+                    </option>
+                  ))}
+                </select>
+                {errors.workspaceId && (
+                  <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+                    {errors.workspaceId.message}
+                  </p>
+                )}
+              </div>
+            )}
 
             {submitError && (
               <div

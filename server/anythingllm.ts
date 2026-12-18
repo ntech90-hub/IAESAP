@@ -1,5 +1,11 @@
 import { config } from './config.ts';
 import { store } from './store.ts';
+import {
+  isImageExtension,
+  readStoredFile,
+  resolveMimeType,
+  sanitizeOriginalFilename,
+} from './fileStorage.ts';
 import type { DocumentRecord } from './types.ts';
 
 interface WorkspaceDocument {
@@ -29,7 +35,13 @@ export interface SyncDocumentsResult {
   errors: SyncError[];
 }
 
-function anythingLLMRoot(): string {
+export interface AnythingLLMAttachment {
+  name: string;
+  mime: string;
+  contentString: string;
+}
+
+export function anythingLLMRoot(): string {
   return config.anythingLLM.baseUrl.replace(/\/api(?:\/v1)?$/i, '');
 }
 
@@ -93,10 +105,53 @@ export async function createAnythingLLMWorkspace(name: string): Promise<Anything
   return { slug, name: result.workspace?.name };
 }
 
-function makeDocumentText(document: DocumentRecord): string {
+export async function getAcceptedFileTypes(): Promise<Record<string, string[]> | null> {
+  if (!config.anythingLLM.baseUrl || !config.anythingLLM.apiKey) return null;
+  try {
+    const response = await fetchAnythingLLM('/api/v1/document/accepted-file-types');
+    const result = await responseJson<{ types?: Record<string, string[]> }>(response);
+    return result.types ?? null;
+  } catch (err) {
+    console.warn('[anythingllm/accepted-file-types]', toErrorMessage(err));
+    return null;
+  }
+}
+
+export async function removeDocumentFromWorkspace(slug: string, docPath: string): Promise<void> {
+  if (!config.anythingLLM.baseUrl || !config.anythingLLM.apiKey || !slug || !docPath) return;
+  try {
+    const response = await fetchAnythingLLM(
+      `/api/v1/workspace/${encodeURIComponent(slug)}/update-embeddings`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adds: [], deletes: [docPath] }),
+      },
+    );
+    await responseJson<unknown>(response);
+  } catch (err) {
+    console.warn('[anythingllm/remove-embedding]', toErrorMessage(err));
+  }
+}
+
+export async function removeAnythingLLMDocuments(docPaths: string[]): Promise<void> {
+  if (!config.anythingLLM.baseUrl || !config.anythingLLM.apiKey || docPaths.length === 0) return;
+  try {
+    const response = await fetchAnythingLLM('/api/v1/system/remove-documents', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ names: docPaths }),
+    });
+    await responseJson<unknown>(response);
+  } catch (err) {
+    console.warn('[anythingllm/remove-documents]', toErrorMessage(err));
+  }
+}
+
+function makeFallbackDocumentText(document: DocumentRecord): string {
   const chunks = store.getChunksByDocumentId(document.id);
   if (chunks.length === 0) {
-    throw new Error('El documento no tiene fragmentos locales para sincronizar.');
+    throw new Error('El documento no tiene archivo original ni fragmentos locales para sincronizar.');
   }
 
   const header = [
@@ -123,26 +178,75 @@ function makeDocumentText(document: DocumentRecord): string {
   return `${header}\n${body}`;
 }
 
-function getStableFilename(document: DocumentRecord): string {
-  return `consulta-documental-${document.id}.txt`;
+function sanitizeFolderName(slug: string): string {
+  const cleaned = slug
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned || 'permanentes';
 }
 
-function getMatchingPath(documents: WorkspaceDocument[], stableFilename: string): string | null {
-  for (const document of documents) {
-    const path = document.docpath;
-    if (path && (document.filename?.startsWith(stableFilename) || path.includes(stableFilename))) {
-      return path;
+function getMatchingPath(documents: WorkspaceDocument[], originalFilename: string, docId: string): string | null {
+  const safeBase = sanitizeOriginalFilename(originalFilename);
+  const stableFallback = `consulta-documental-${docId}.txt`;
+  for (const doc of documents) {
+    const docPath = doc.docpath;
+    if (!docPath) continue;
+    if (
+      doc.filename?.startsWith(stableFallback) ||
+      docPath.includes(stableFallback) ||
+      doc.filename === safeBase ||
+      docPath.includes(`/${safeBase}-`)
+    ) {
+      return docPath;
     }
   }
   return null;
 }
 
-async function uploadDocument(document: DocumentRecord): Promise<string> {
+/**
+ * Sube el archivo ORIGINAL (PDF, Word, Excel, PowerPoint, CSV, TXT, etc.) a AnythingLLM
+ * usando /api/v1/document/upload/{folderName} con metadata estructurada.
+ * Solo recurre a texto sintetizado si un registro antiguo no tiene archivo binario guardado en disco.
+ */
+async function uploadOriginalDocument(
+  document: DocumentRecord,
+  folderName: string,
+): Promise<string> {
   const form = new FormData();
-  const filename = getStableFilename(document);
-  form.append('file', new Blob([makeDocumentText(document)], { type: 'text/plain' }), filename);
+  const originalBuffer = readStoredFile(document.storagePath);
 
-  const response = await fetchAnythingLLM('/api/v1/document/upload', {
+  if (originalBuffer) {
+    const safeFilename = sanitizeOriginalFilename(document.originalFilename);
+    const mimeType = resolveMimeType(safeFilename, document.mimeType);
+    form.append(
+      'file',
+      new Blob([new Uint8Array(originalBuffer)], { type: mimeType }),
+      safeFilename,
+    );
+  } else {
+    const fallbackFilename = `consulta-documental-${document.id}.txt`;
+    form.append(
+      'file',
+      new Blob([makeFallbackDocumentText(document)], { type: 'text/plain' }),
+      fallbackFilename,
+    );
+  }
+
+  const metadata = {
+    title: document.name.slice(0, 200),
+    docAuthor: document.uploadedByName ?? 'Administrador ESAP',
+    description: document.citationReference
+      ? document.citationReference.slice(0, 400)
+      : `Documento permanente (${document.sourceKind?.toUpperCase() ?? 'ARCHIVO'}) cargado desde el panel de administración.`,
+    docSource: 'ESAP Consulta Documental (Permanente)',
+  };
+  form.append('metadata', JSON.stringify(metadata));
+
+  const safeFolder = sanitizeFolderName(folderName);
+  const uploadPath = `/api/v1/document/upload/${encodeURIComponent(safeFolder)}`;
+
+  const response = await fetchAnythingLLM(uploadPath, {
     method: 'POST',
     body: form,
   });
@@ -158,19 +262,80 @@ async function uploadDocument(document: DocumentRecord): Promise<string> {
   return location;
 }
 
+/**
+ * Construye adjuntos TEMPORALES para /api/v1/workspace/{slug}/stream-chat según Swagger:
+ * - Documentos (PDF, Word, Excel, PowerPoint, CSV, TXT, etc.): mime = "application/anythingllm-document"
+ * - Imágenes (PNG, JPG, WEBP, GIF): mime real de la imagen
+ */
+export function buildTemporaryAttachments(documents: DocumentRecord[]): {
+  attachments: AnythingLLMAttachment[];
+  skipped: string[];
+} {
+  const attachments: AnythingLLMAttachment[] = [];
+  const skipped: string[] = [];
+  const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+  let totalBytes = 0;
+
+  for (const doc of documents) {
+    if (doc.scope !== 'temporary') continue;
+
+    const safeName = sanitizeOriginalFilename(doc.originalFilename);
+    const rawBuffer = readStoredFile(doc.storagePath);
+
+    let buffer: Buffer;
+    let dataMime: string;
+    if (rawBuffer) {
+      buffer = rawBuffer;
+      dataMime = resolveMimeType(safeName, doc.mimeType);
+    } else {
+      // Referencia textual pegada directamente en el chat (sin archivo binario)
+      const chunks = store.getChunksByDocumentId(doc.id);
+      if (chunks.length === 0) {
+        skipped.push(doc.name);
+        continue;
+      }
+      const header = [
+        `Título: ${doc.name}`,
+        doc.citationReference ? `Referencia: ${doc.citationReference}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const content = `${header}\n\n${chunks.map((c) => c.content).join('\n\n')}`;
+      buffer = Buffer.from(content, 'utf8');
+      dataMime = 'text/plain';
+    }
+
+    if (totalBytes + buffer.length > MAX_TOTAL_BYTES) {
+      skipped.push(doc.name);
+      continue;
+    }
+    totalBytes += buffer.length;
+
+    const isImg = isImageExtension(safeName) || dataMime.startsWith('image/');
+    attachments.push({
+      name: safeName,
+      mime: isImg ? dataMime : 'application/anythingllm-document',
+      contentString: `data:${dataMime};base64,${buffer.toString('base64')}`,
+    });
+  }
+
+  return { attachments, skipped };
+}
+
 async function syncBatch(documents: DocumentRecord[], slug: string): Promise<SyncDocumentsResult> {
+  const permanentDocs = documents.filter((doc) => doc.scope !== 'temporary');
   const errors: SyncError[] = [];
-  if (documents.length === 0) {
+  if (permanentDocs.length === 0) {
     return { total: 0, synced: 0, failed: 0, errors };
   }
 
   if (!config.anythingLLM.baseUrl || !config.anythingLLM.apiKey) {
     const error = 'Falta configurar AnythingLLM en el servidor.';
-    for (const document of documents) {
+    for (const document of permanentDocs) {
       store.updateDocument(document.id, { anythingLLMSyncError: error });
       errors.push({ documentId: document.id, name: document.name, error });
     }
-    return { total: documents.length, synced: 0, failed: documents.length, errors };
+    return { total: permanentDocs.length, synced: 0, failed: permanentDocs.length, errors };
   }
 
   let workspaceDocuments: WorkspaceDocument[];
@@ -185,37 +350,45 @@ async function syncBatch(documents: DocumentRecord[], slug: string): Promise<Syn
   } catch (error) {
     const message = toErrorMessage(error);
     console.error('[anythingllm/sync] No se pudo consultar el workspace:', message);
-    for (const document of documents) {
+    for (const document of permanentDocs) {
       store.updateDocument(document.id, { anythingLLMSyncError: message });
       errors.push({ documentId: document.id, name: document.name, error: message });
     }
-    return { total: documents.length, synced: 0, failed: documents.length, errors };
+    return { total: permanentDocs.length, synced: 0, failed: permanentDocs.length, errors };
   }
 
   const pendingIndex = new Map<string, DocumentRecord>();
-  const indexedPaths = new Set(workspaceDocuments.map((document) => document.docpath).filter(
-    (docpath): docpath is string => Boolean(docpath),
-  ));
+  const indexedPaths = new Set(
+    workspaceDocuments
+      .map((document) => document.docpath)
+      .filter((docpath): docpath is string => Boolean(docpath)),
+  );
   let cursor = 0;
-  const concurrency = Math.min(3, documents.length);
+  const concurrency = Math.min(3, permanentDocs.length);
   const workers = Array.from({ length: concurrency }, async () => {
-    while (cursor < documents.length) {
+    while (cursor < permanentDocs.length) {
       const index = cursor++;
-      const document = documents[index];
-      const stableFilename = getStableFilename(document);
+      const document = permanentDocs[index];
       try {
-        const existingPath = getMatchingPath(workspaceDocuments, stableFilename);
-        const path = existingPath ?? document.anythingLLMDocPath ?? (await uploadDocument(document));
-        if (indexedPaths.has(path)) {
+        const existingPath = getMatchingPath(
+          workspaceDocuments,
+          document.originalFilename,
+          document.id,
+        );
+        const docPath =
+          existingPath ??
+          document.anythingLLMDocPath ??
+          (await uploadOriginalDocument(document, slug));
+        if (indexedPaths.has(docPath)) {
           store.updateDocument(document.id, {
-            anythingLLMDocPath: path,
+            anythingLLMDocPath: docPath,
             anythingLLMSyncedAt: new Date().toISOString(),
             anythingLLMSyncError: null,
           });
         } else {
-          pendingIndex.set(path, document);
+          pendingIndex.set(docPath, document);
           store.updateDocument(document.id, {
-            anythingLLMDocPath: path,
+            anythingLLMDocPath: docPath,
             anythingLLMSyncError: null,
           });
         }
@@ -239,7 +412,7 @@ async function syncBatch(documents: DocumentRecord[], slug: string): Promise<Syn
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ adds: batch.map(([path]) => path), deletes: [] }),
+          body: JSON.stringify({ adds: batch.map(([docPath]) => docPath), deletes: [] }),
         },
       );
       await responseJson<unknown>(response);
@@ -251,7 +424,10 @@ async function syncBatch(documents: DocumentRecord[], slug: string): Promise<Syn
       }
     } catch (error) {
       const message = toErrorMessage(error);
-      console.error(`[anythingllm/sync] Falló un lote de indexación (${offset + 1}-${offset + batch.length}):`, message);
+      console.error(
+        `[anythingllm/sync] Falló un lote de indexación (${offset + 1}-${offset + batch.length}):`,
+        message,
+      );
       for (const [, document] of batch) {
         store.updateDocument(document.id, { anythingLLMSyncError: message });
         errors.push({ documentId: document.id, name: document.name, error: message });
@@ -260,8 +436,8 @@ async function syncBatch(documents: DocumentRecord[], slug: string): Promise<Syn
   }
 
   const failedIds = new Set(errors.map((error) => error.documentId));
-  const synced = documents.length - failedIds.size;
-  return { total: documents.length, synced, failed: failedIds.size, errors };
+  const synced = permanentDocs.length - failedIds.size;
+  return { total: permanentDocs.length, synced, failed: failedIds.size, errors };
 }
 
 export async function syncDocumentsToAnythingLLM(
@@ -273,14 +449,15 @@ export async function syncDocumentsToAnythingLLM(
   } catch (error) {
     const message = toErrorMessage(error);
     console.error('[anythingllm/sync] Error inesperado:', message);
-    for (const document of documents) {
+    const permanentDocs = documents.filter((doc) => doc.scope !== 'temporary');
+    for (const document of permanentDocs) {
       store.updateDocument(document.id, { anythingLLMSyncError: message });
     }
     return {
-      total: documents.length,
+      total: permanentDocs.length,
       synced: 0,
-      failed: documents.length,
-      errors: documents.map((document) => ({
+      failed: permanentDocs.length,
+      errors: permanentDocs.map((document) => ({
         documentId: document.id,
         name: document.name,
         error: message,

@@ -233,6 +233,9 @@ class LocalStore {
       existing.fullName = input.fullName;
       existing.entity = input.entity;
       existing.position = input.position;
+      if (input.workspaceId !== undefined) {
+        existing.workspaceId = input.workspaceId;
+      }
       existing.consentAcceptedAt = now;
       existing.consentIp = input.consentIp;
       existing.consentVersion = input.consentVersion;
@@ -318,13 +321,34 @@ class LocalStore {
     }
   }
 
-  deleteConversation(id: string, userId: string): boolean {
+  listTemporaryDocumentsByConversation(conversationId: string): DocumentRecord[] {
+    return this.data.documents.filter(
+      (d) => d.scope === 'temporary' && d.conversationId === conversationId,
+    );
+  }
+
+  deleteConversation(id: string, userId: string): { deleted: boolean; tempStoragePaths: string[] } {
     const idx = this.data.conversations.findIndex((c) => c.id === id && c.userId === userId);
-    if (idx === -1) return false;
+    if (idx === -1) return { deleted: false, tempStoragePaths: [] };
     this.data.conversations.splice(idx, 1);
     this.data.messages = this.data.messages.filter((m) => m.conversationId !== id);
+
+    // Limpiar fuentes temporales asociadas exclusivamente a esta conversación
+    const tempDocs = this.data.documents.filter(
+      (d) => d.scope === 'temporary' && d.conversationId === id,
+    );
+    const tempDocIds = new Set(tempDocs.map((d) => d.id));
+    const tempStoragePaths = tempDocs
+      .map((d) => d.storagePath)
+      .filter((p): p is string => Boolean(p));
+
+    if (tempDocIds.size > 0) {
+      this.data.documents = this.data.documents.filter((d) => !tempDocIds.has(d.id));
+      this.data.chunks = this.data.chunks.filter((c) => !tempDocIds.has(c.documentId));
+    }
+
     this.persist();
-    return true;
+    return { deleted: true, tempStoragePaths };
   }
 
   // Messages
@@ -431,13 +455,13 @@ class LocalStore {
     return doc;
   }
 
-  deleteDocument(id: string): boolean {
+  deleteDocument(id: string): DocumentRecord | undefined {
     const idx = this.data.documents.findIndex((d) => d.id === id);
-    if (idx === -1) return false;
-    this.data.documents.splice(idx, 1);
+    if (idx === -1) return undefined;
+    const [removed] = this.data.documents.splice(idx, 1);
     this.data.chunks = this.data.chunks.filter((c) => c.documentId !== id);
     this.persist();
-    return true;
+    return removed;
   }
 
   assignDocumentsToWorkspace(documentIds: string[], workspaceId: string): boolean {

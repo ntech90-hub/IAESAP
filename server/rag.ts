@@ -76,12 +76,36 @@ export async function extractTextFromBuffer(
     return [{ page: 1, section: null, text }];
   }
 
-  // Markdown or plain text
-  const text = buffer.toString('utf8').replace(/\r\n/g, '\n').trim();
-  if (!text) return [];
+  // CSV / HTML / JSON / XML / Markdown / plain text
+  const rawText = buffer.toString('utf8').replace(/\r\n/g, '\n').trim();
+  if (!rawText) return [];
+
+  if (lowerName.endsWith('.html') || lowerName.endsWith('.htm') || mimeType === 'text/html') {
+    const cleanedHtml = rawText
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleanedHtml) return [];
+    return [{ page: 1, section: 'HTML', text: cleanedHtml }];
+  }
+
+  if (lowerName.endsWith('.csv') || mimeType === 'text/csv') {
+    return [{ page: 1, section: 'Tabla CSV', text: rawText }];
+  }
+
+  if (lowerName.endsWith('.json') || mimeType === 'application/json') {
+    return [{ page: 1, section: 'Datos JSON', text: rawText }];
+  }
+
+  if (lowerName.endsWith('.xml') || mimeType === 'application/xml') {
+    const cleanedXml = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    return cleanedXml ? [{ page: 1, section: 'XML', text: cleanedXml }] : [];
+  }
 
   if (lowerName.endsWith('.md') || mimeType === 'text/markdown') {
-    const sections = text.split(/(?=^#{1,3}\s+)/m).filter((s) => s.trim().length > 0);
+    const sections = rawText.split(/(?=^#{1,3}\s+)/m).filter((s) => s.trim().length > 0);
     return sections.map((sec, idx) => {
       const headingMatch = sec.match(/^#{1,3}\s+(.+)$/m);
       return {
@@ -92,7 +116,7 @@ export async function extractTextFromBuffer(
     });
   }
 
-  return [{ page: 1, section: null, text }];
+  return [{ page: 1, section: null, text: rawText }];
 }
 
 export function chunkExtractedPages(
@@ -146,7 +170,7 @@ export function chunkExtractedPages(
 }
 
 export async function embedTextsWithAnythingLLM(texts: string[]): Promise<number[][] | null> {
-  if (!config.anythingLLM.baseUrl || texts.length === 0) return null;
+  if (!config.anythingLLM.baseUrl || !config.anythingLLM.apiKey || texts.length === 0) return null;
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);

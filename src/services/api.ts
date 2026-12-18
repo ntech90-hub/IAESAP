@@ -7,6 +7,7 @@ import type {
   ChatMessage,
   ConversationItem,
   DocumentChunkItem,
+  PublicWorkspace,
   ReadyDocument,
   SourceCitation,
   UserProfile,
@@ -61,6 +62,9 @@ export const api = {
   getEntities: (q: string) =>
     requestJson<{ entities: string[] }>(`/api/entities?q=${encodeURIComponent(q)}`),
 
+  getPublicWorkspaces: () =>
+    requestJson<{ workspaces: PublicWorkspace[] }>('/api/workspaces'),
+
   registerUser: async (values: RegistrationFormValues) => {
     const data = await requestJson<{
       user: UserProfile;
@@ -82,8 +86,10 @@ export const api = {
     localStorage.removeItem(USER_TOKEN_KEY);
   },
 
-  getReadyDocuments: () =>
-    requestJson<{ documents: ReadyDocument[] }>('/api/documents', {}, 'user'),
+  getReadyDocuments: (conversationId?: string) => {
+    const query = conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : '';
+    return requestJson<{ documents: ReadyDocument[] }>(`/api/documents${query}`, {}, 'user');
+  },
 
   getDocumentChunks: (documentId: string) =>
     requestJson<{ document: ReadyDocument; chunks: DocumentChunkItem[] }>(
@@ -92,11 +98,12 @@ export const api = {
       'user',
     ),
 
-  uploadSource: (file: File, name: string, citationReference: string) => {
+  uploadSource: (file: File, name: string, citationReference: string, conversationId?: string) => {
     const formData = new FormData();
     formData.append('file', file);
     if (name.trim()) formData.append('name', name.trim());
     if (citationReference.trim()) formData.append('citationReference', citationReference.trim());
+    if (conversationId) formData.append('conversationId', conversationId);
     return requestJson<{ document: ReadyDocument; sync: AnythingLLMSyncResult }>(
       '/api/sources/upload',
       { method: 'POST', body: formData },
@@ -108,6 +115,7 @@ export const api = {
     title: string;
     citationReference: string;
     content: string;
+    conversationId?: string;
   }) =>
     requestJson<{ document: ReadyDocument; sync: AnythingLLMSyncResult }>(
       '/api/sources/reference',
@@ -243,8 +251,15 @@ export const api = {
 
   createAdminWorkspace: (payload: { name: string; description?: string }) =>
     requestJson<{ workspace: AdminWorkspace }>(
-      '/api/admin/workspace',
+      '/api/admin/workspaces',
       { method: 'POST', body: JSON.stringify(payload) },
+      'admin',
+    ),
+
+  deleteAdminWorkspace: (workspaceId: string) =>
+    requestJson<{ ok: boolean }>(
+      `/api/admin/workspaces/${encodeURIComponent(workspaceId)}`,
+      { method: 'DELETE' },
       'admin',
     ),
 
@@ -281,10 +296,11 @@ export const api = {
     );
   },
 
-  uploadDocument: (file: File, name: string) => {
+  uploadDocument: (file: File, name: string, workspaceId?: string) => {
     const formData = new FormData();
     formData.append('file', file);
     if (name.trim()) formData.append('name', name.trim());
+    if (workspaceId?.trim()) formData.append('workspaceId', workspaceId.trim());
     return requestJson<{ document: AdminDocument; sync: AnythingLLMSyncResult }>(
       '/api/admin/documents',
       { method: 'POST', body: formData },

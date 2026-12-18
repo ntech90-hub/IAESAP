@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { config } from './config.ts';
 import { buildSystemPrompt } from './rag.ts';
+import { anythingLLMRoot, type AnythingLLMAttachment } from './anythingllm.ts';
 import type { MessageRecord, SourceCitation } from './types.ts';
 
 interface QueueWaiter {
@@ -67,6 +68,7 @@ function formatContextBlock(sources: SourceCitation[]): string {
 export interface StreamCallbacks {
   onStatus: (message: string) => void;
   onDelta: (text: string) => void;
+  onSources?: (sources: SourceCitation[]) => void;
   onDone: (fullText: string) => void;
   onError: (friendlyMessage: string) => void;
 }
@@ -104,8 +106,6 @@ export class ReasoningTextFilter {
       } else if (before && !this.hidden) {
         visibleOutput += before;
         this.hidden = true;
-      } else if (this.hidden && /^<\s*\//.test(tag)) {
-        this.hidden = false;
       }
     }
 
@@ -167,10 +167,13 @@ export async function streamRagAnswer(params: {
   question: string;
   history: MessageRecord[];
   sources: SourceCitation[];
+  workspaceSlug?: string;
+  sessionId?: string;
+  attachments?: AnythingLLMAttachment[];
   signal: AbortSignal;
   callbacks: StreamCallbacks;
 }): Promise<void> {
-  const { question, history, sources, signal, callbacks } = params;
+  const { question, sources, workspaceSlug, sessionId, attachments, signal, callbacks } = params;
 
   const release = await generationQueue.acquire((pos) => {
     callbacks.onStatus(`Tu consulta está en turno ${pos} de atención. Espera un momento...`);
@@ -181,43 +184,50 @@ export async function streamRagAnswer(params: {
 
     const systemPrompt = buildSystemPrompt();
     const contextBlock = formatContextBlock(sources);
-    const recentHistory = history.slice(-6).map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content,
-    }));
     const userPrompt = `${contextBlock}\n\n<PREGUNTA_USUARIO>\n${question}\n</PREGUNTA_USUARIO>`;
 
-    // 1. Modo principal de producción: AnythingLLM con streaming
-    if (config.anythingLLM.baseUrl) {
-      callbacks.onStatus('Escribiendo...');
+    // 1. Modo principal de producción: AnythingLLM /api/v1/workspace/{slug}/stream-chat
+    //    Soporta archivos adjuntos TEMPORALES (attachments) sin contaminar el workspace permanente.
+    if (config.anythingLLM.baseUrl && config.anythingLLM.apiKey) {
+      const slug = (workspaceSlug || config.anythingLLM.chatModel || '').trim();
+      if (!slug || slug === 'default') {
+        callbacks.onError(
+          'No hay un workspace de AnythingLLM configurado. Crea o asigna uno en el panel administrativo.',
+        );
+        return;
+      }
 
-      const primaryMessages = [
-        { role: 'system', content: systemPrompt },
-        ...recentHistory,
-        { role: 'user', content: userPrompt },
-      ];
+      callbacks.onStatus(
+        attachments && attachments.length > 0
+          ? `Analizando el workspace y ${attachments.length} archivo(s) temporal(es)...`
+          : 'Consultando el workspace de AnythingLLM...',
+      );
 
-      const buildBody = (messages: Array<{ role: string; content: string }>) => {
-        const payload: Record<string, unknown> = {
-          model: config.anythingLLM.chatModel,
-          messages,
-          stream: true,
-          temperature: config.anythingLLM.temperature,
-        };
-        return JSON.stringify(payload);
+      const messageText =
+        sources.length > 0
+          ? `${question}\n\n${contextBlock}`
+          : question;
+
+      const endpoint = `${anythingLLMRoot()}/api/v1/workspace/${encodeURIComponent(slug)}/stream-chat`;
+      const payload: Record<string, unknown> = {
+        message: messageText,
+        mode: 'chat',
+        sessionId: sessionId || undefined,
+        reset: false,
       };
+      if (attachments && attachments.length > 0) {
+        payload.attachments = attachments;
+      }
 
-      const apiRoot = config.anythingLLM.baseUrl.replace(/\/api(?:\/v1)?$/i, '');
-      const endpoint = `${apiRoot}/api/v1/openai/chat/completions`;
-      let res = await fetchOllamaWithRetry(
+      const res = await fetchOllamaWithRetry(
         endpoint,
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${config.anythingLLM.apiKey}`,
+            Authorization: `Bearer ${config.anythingLLM.apiKey}`,
           },
-          body: buildBody(primaryMessages),
+          body: JSON.stringify(payload),
         },
         signal,
         callbacks.onStatus,
@@ -232,10 +242,9 @@ export async function streamRagAnswer(params: {
         } catch {
           // conservar texto plano
         }
-        const errMsg = `AnythingLLM HTTP ${res.status}${detail ? `: ${detail}` : ''}`;
-        console.error('[anythingLLM/stream]', errMsg);
+        console.error('[anythingLLM/stream-chat]', `HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
         callbacks.onError(
-          `No se pudo conectar con AnythingLLM. Verifica la URL y la API Key.`,
+          'No se pudo conectar con el workspace de AnythingLLM. Verifica la URL, la API Key y el slug del workspace.',
         );
         return;
       }
@@ -256,25 +265,57 @@ export async function streamRagAnswer(params: {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? '';
+
         for (const line of lines) {
           const trimmed = line.trim();
           if (!trimmed.startsWith('data:')) continue;
-          const content = trimmed.slice('data:'.length).trim();
-          if (!content || content === '[DONE]') continue;
+          const raw = trimmed.slice('data:'.length).trim();
+          if (!raw || raw === '[DONE]') continue;
+
           try {
-            const chunk = JSON.parse(content) as {
-              choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+            const chunk = JSON.parse(raw) as {
+              type?: string;
+              textResponse?: string | null;
+              sources?: Array<{
+                id?: string;
+                title?: string;
+                chunk?: string;
+                text?: string;
+                score?: number;
+                page?: number | null;
+              }>;
+              error?: string | null;
+              close?: boolean;
             };
-            const delta = chunk.choices?.[0]?.delta?.content ?? '';
-            if (delta) {
-              const visible = textFilter.push(delta);
+
+            if (chunk.error) {
+              console.error('[anythingLLM/stream-chat] chunk error:', chunk.error);
+              callbacks.onError(`Error del asistente: ${chunk.error}`);
+              return;
+            }
+
+            if (chunk.textResponse) {
+              const visible = textFilter.push(chunk.textResponse);
               if (visible) {
                 fullText += visible;
                 callbacks.onDelta(visible);
               }
             }
+
+            if (Array.isArray(chunk.sources) && chunk.sources.length > 0 && callbacks.onSources) {
+              const mapped: SourceCitation[] = chunk.sources.map((src, idx) => ({
+                documentId: src.id || `anythingllm-src-${idx}`,
+                documentName: src.title || 'Fuente del workspace AnythingLLM',
+                citationReference: null,
+                page: typeof src.page === 'number' ? src.page : null,
+                section: null,
+                score: typeof src.score === 'number' ? Number(src.score.toFixed(3)) : 1,
+                excerpt: (src.chunk || src.text || '').slice(0, 900),
+              }));
+              callbacks.onSources(mapped);
+            }
           } catch {
-            // Ignorar eventos SSE que no sean JSON.
+            // Ignorar eventos SSE no JSON
           }
         }
       }
@@ -285,7 +326,9 @@ export async function streamRagAnswer(params: {
         callbacks.onDelta(finalChunk);
       }
       const cleanedText = stripReasoningText(fullText).trim();
-      callbacks.onDone(cleanedText || 'No encontré información sobre esto en los documentos cargados del proyecto.');
+      callbacks.onDone(
+        cleanedText || 'No encontré información sobre esto en las fuentes cargadas del proyecto.',
+      );
       return;
     }
 

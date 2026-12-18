@@ -1,5 +1,27 @@
 export type DocumentType = 'CC' | 'CE' | 'TI' | 'PA' | 'PEP' | 'PPT' | 'NIT';
 export type DocumentStatus = 'pending' | 'processing' | 'ready' | 'needs_ocr' | 'failed';
+export type DocumentScope = 'permanent' | 'temporary';
+export type DocumentSourceKind =
+  | 'pdf'
+  | 'docx'
+  | 'doc'
+  | 'xlsx'
+  | 'xls'
+  | 'pptx'
+  | 'ppt'
+  | 'csv'
+  | 'md'
+  | 'txt'
+  | 'html'
+  | 'json'
+  | 'xml'
+  | 'rtf'
+  | 'odt'
+  | 'ods'
+  | 'odp'
+  | 'epub'
+  | 'image'
+  | 'reference';
 
 export interface UserProfile {
   id: string;
@@ -8,6 +30,7 @@ export interface UserProfile {
   documentNumber: string;
   entity: string;
   position: string;
+  workspaceId?: string | null;
   consentAcceptedAt: string;
   consentIp: string;
   consentVersion: string;
@@ -54,7 +77,10 @@ export interface ReadyDocument {
   name: string;
   originalFilename: string;
   mimeType?: string;
-  sourceKind?: 'pdf' | 'docx' | 'doc' | 'xlsx' | 'md' | 'txt' | 'reference';
+  sourceKind?: DocumentSourceKind;
+  scope?: DocumentScope;
+  conversationId?: string | null;
+  workspaceId?: string | null;
   citationReference?: string | null;
   fileSizeBytes?: number;
   chunkCount: number;
@@ -84,6 +110,9 @@ export interface AdminDocument {
   name: string;
   originalFilename: string;
   mimeType: string;
+  sourceKind?: DocumentSourceKind;
+  scope?: DocumentScope;
+  conversationId?: string | null;
   fileSizeBytes: number;
   status: DocumentStatus;
   errorMessage: string | null;
@@ -95,6 +124,13 @@ export interface AdminDocument {
   anythingLLMSyncError?: string | null;
   workspaceId?: string | null;
   createdAt: string;
+}
+
+export interface PublicWorkspace {
+  id: string;
+  name: string;
+  description?: string;
+  documentCount: number;
 }
 
 export interface AdminWorkspace {
