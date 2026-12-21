@@ -43,6 +43,19 @@ export function documentNumberHint(type: DocumentType): string {
   }
 }
 
+const PHONE_ALLOWED_RE = /^\+?[\d\s()-]{10,20}$/;
+
+export function normalizePhone(raw: string): string {
+  return raw.replace(/[\s()-]/g, '').trim();
+}
+
+export function isValidMobilePhone(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!PHONE_ALLOWED_RE.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 10 && digits.length <= 15;
+}
+
 export const registrationSchema = z
   .object({
     fullName: z
@@ -53,6 +66,18 @@ export const registrationSchema = z
       .regex(NAME_REGEX, 'Usa únicamente letras, tildes, ñ y espacios.'),
     documentType: z.enum(['CC', 'CE', 'TI', 'PA', 'PEP', 'PPT', 'NIT']),
     documentNumber: z.string().trim().min(5, 'Número de documento muy corto.').max(20),
+    email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .email('Ingresa un correo electrónico válido.')
+      .max(160, 'El correo electrónico es demasiado largo.'),
+    phone: z
+      .string()
+      .trim()
+      .min(10, 'Ingresa un número de celular válido (ej. 3001234567).')
+      .max(20, 'El número de celular es demasiado largo.')
+      .refine(isValidMobilePhone, 'Ingresa un número de celular válido (mínimo 10 dígitos).'),
     entity: z
       .string()
       .trim()

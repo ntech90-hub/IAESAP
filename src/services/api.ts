@@ -65,7 +65,7 @@ export const api = {
   getPublicWorkspaces: () =>
     requestJson<{ workspaces: PublicWorkspace[] }>('/api/workspaces'),
 
-  registerUser: async (values: RegistrationFormValues) => {
+  registerUser: async (values: Omit<RegistrationFormValues, 'preparedQuestion'>) => {
     const data = await requestJson<{
       user: UserProfile;
       reused: boolean;

@@ -242,6 +242,8 @@ class LocalStore {
     const now = new Date().toISOString();
     if (existing) {
       existing.fullName = input.fullName;
+      if (input.email !== undefined) existing.email = input.email;
+      if (input.phone !== undefined) existing.phone = input.phone;
       existing.entity = input.entity;
       existing.position = input.position;
       if (input.workspaceId !== undefined) {

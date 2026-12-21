@@ -21,6 +21,7 @@ function AppShell() {
   const [view, setView] = useState<ViewMode>('register');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [initialConversationId, setInitialConversationId] = useState<string | undefined>();
+  const [initialPrompt, setInitialPrompt] = useState<string | undefined>();
   const [reusedNotice, setReusedNotice] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
 
@@ -51,9 +52,11 @@ function AppShell() {
     profile: UserProfile,
     conversation: ConversationItem,
     reused: boolean,
+    preparedPrompt?: string,
   ) => {
     setUser(profile);
     setInitialConversationId(conversation.id);
+    setInitialPrompt(preparedPrompt?.trim() || undefined);
     setReusedNotice(reused);
     setView('chat');
   };
@@ -62,6 +65,7 @@ function AppShell() {
     await api.logoutUser();
     setUser(null);
     setInitialConversationId(undefined);
+    setInitialPrompt(undefined);
     setReusedNotice(false);
     setView('register');
   };
@@ -89,6 +93,7 @@ function AppShell() {
       <ChatView
         user={user}
         initialConversationId={initialConversationId}
+        initialPrompt={initialPrompt}
         reusedNotice={reusedNotice}
         darkMode={darkMode}
         onToggleTheme={() => setDarkMode((d) => !d)}

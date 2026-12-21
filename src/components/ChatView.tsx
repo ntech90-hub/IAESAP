@@ -34,6 +34,7 @@ import type {
 interface ChatViewProps {
   user: UserProfile;
   initialConversationId?: string;
+  initialPrompt?: string;
   reusedNotice?: boolean;
   darkMode: boolean;
   onToggleTheme: () => void;
@@ -121,6 +122,7 @@ function renderGroundedText(
 export function ChatView({
   user,
   initialConversationId,
+  initialPrompt,
   reusedNotice,
   darkMode,
   onToggleTheme,
@@ -136,7 +138,7 @@ export function ChatView({
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [viewerTarget, setViewerTarget] = useState<ViewerTarget>(null);
 
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initialPrompt ?? '');
   const [isStreaming, setIsStreaming] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [streamingContent, setStreamingContent] = useState('');

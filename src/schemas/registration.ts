@@ -31,6 +31,15 @@ function validateNumberByType(type: DocumentType, raw: string): boolean {
   }
 }
 
+const PHONE_ALLOWED_RE = /^\+?[\d\s()-]{10,20}$/;
+
+function isValidMobilePhone(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!PHONE_ALLOWED_RE.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 10 && digits.length <= 15;
+}
+
 export const registrationFormSchema = z
   .object({
     fullName: z
@@ -41,9 +50,22 @@ export const registrationFormSchema = z
       .regex(NAME_REGEX, 'Usa únicamente letras, tildes, ñ y espacios.'),
     documentType: z.enum(['CC', 'CE', 'TI', 'PA', 'PEP', 'PPT', 'NIT']),
     documentNumber: z.string().trim().min(5, 'El número es demasiado corto.').max(20),
+    email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .email('Ingresa un correo electrónico válido.')
+      .max(160, 'El correo no puede superar 160 caracteres.'),
+    phone: z
+      .string()
+      .trim()
+      .min(10, 'Ingresa un número de celular válido (ej. 3001234567).')
+      .max(20, 'El número de celular es demasiado largo.')
+      .refine(isValidMobilePhone, 'Ingresa un número de celular válido (mínimo 10 dígitos).'),
     entity: z.string().trim().min(2, 'Indica el nombre de la entidad.').max(200),
     position: z.string().trim().min(2, 'Indica tu cargo actual.').max(150),
     workspaceId: z.string().trim().max(120).optional(),
+    preparedQuestion: z.string().trim().max(2000).optional(),
     consentAccepted: z.boolean().refine((val) => val === true, {
       message: 'Debes aceptar el tratamiento de datos personales para continuar.',
     }),

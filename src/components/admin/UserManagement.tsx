@@ -22,6 +22,8 @@ export default function UserManagement({ users, workspaces }: UserManagementProp
       (u) =>
         u.fullName.toLowerCase().includes(q) ||
         u.documentNumber.toLowerCase().includes(q) ||
+        (u.email ?? '').toLowerCase().includes(q) ||
+        (u.phone ?? '').toLowerCase().includes(q) ||
         u.entity.toLowerCase().includes(q) ||
         u.position.toLowerCase().includes(q),
     );
@@ -48,7 +50,7 @@ export default function UserManagement({ users, workspaces }: UserManagementProp
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar por nombre, documento o entidad..."
+            placeholder="Buscar por nombre, correo, celular o entidad..."
             className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-[#333333] focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           />
         </div>
@@ -67,6 +69,7 @@ export default function UserManagement({ users, workspaces }: UserManagementProp
               <tr>
                 <th className="px-4 py-3">Funcionario</th>
                 <th className="px-4 py-3">Documento</th>
+                <th className="px-4 py-3">Contacto</th>
                 <th className="px-4 py-3">Entidad y cargo</th>
                 <th className="px-4 py-3">Temática</th>
                 <th className="px-4 py-3">Consentimiento</th>
@@ -83,6 +86,12 @@ export default function UserManagement({ users, workspaces }: UserManagementProp
                   </td>
                   <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
                     {user.documentType} {user.documentNumber}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-700 dark:text-slate-300">
+                    <div>{user.email || '—'}</div>
+                    <div className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {user.phone || '—'}
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-700 dark:text-slate-300">
                     <div className="font-medium">{user.entity}</div>

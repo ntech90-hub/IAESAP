@@ -28,6 +28,8 @@ export interface UserProfile {
   fullName: string;
   documentType: DocumentType;
   documentNumber: string;
+  email?: string;
+  phone?: string;
   entity: string;
   position: string;
   workspaceId?: string | null;
