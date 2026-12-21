@@ -312,8 +312,8 @@ export function ChatView({
     setIsStreaming(true);
     setStatusMessage(
       selectedDocIds.length > 0
-        ? 'Consultando el workspace y las fuentes locales seleccionadas...'
-        : 'Consultando las fuentes del workspace de AnythingLLM...',
+        ? 'Consultando las fuentes locales seleccionadas...'
+        : 'Consultando las fuentes...',
     );
     setStreamingContent('');
     setStreamingSources([]);
@@ -892,6 +892,7 @@ export function ChatView({
             <textarea
               id="chat-input"
               rows={2}
+              disabled={isStreaming}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -905,7 +906,7 @@ export function ChatView({
                   ? 'Pregunta a las fuentes del workspace de AnythingLLM...'
                   : `Pregunta sobre el workspace y las ${selectedDocIds.length} fuentes locales seleccionadas...`
               }
-              className="flex-1 resize-none rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#333333] placeholder:text-slate-400 focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="flex-1 resize-none rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#333333] placeholder:text-slate-400 focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             {isStreaming ? (
               <button
