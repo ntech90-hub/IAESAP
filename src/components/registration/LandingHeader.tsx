@@ -24,7 +24,7 @@ export function LandingHeader({
       <div className="mx-auto flex h-20 max-w-6xl items-center justify-between gap-4 px-6">
         <EsapLogo
           showVigilada
-          derivedName="Consulta del libro de Contratación Estatal"
+          derivedName="Consulta Contratación Estatal"
           size="md"
         />
         <nav aria-label="Menú principal" className="flex items-center gap-4 lg:gap-6">

@@ -1,7 +1,5 @@
-import { useId } from 'react';
-
 interface EsapLogoProps {
-  /** Muestra únicamente el logosímbolo piramidal sin texto lateral */
+  /** Usa la composición vertical oficial en espacios compactos */
   compact?: boolean;
   /** Incluye la leyenda obligatoria «Vigilada MinEducación» (Resolución 12220 de 2016) */
   showVigilada?: boolean;
@@ -9,40 +7,49 @@ interface EsapLogoProps {
   derivedName?: string;
   /** Versión en negativo (blanco puro) para fondos institucionales oscuros */
   inverted?: boolean;
+  /** Orientación de la marca institucional */
+  orientation?: 'horizontal' | 'vertical';
   /** Escala de tamaño del símbolo */
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }
 
-const SYMBOL_HEIGHT: Record<'sm' | 'md' | 'lg', number> = {
+const HORIZONTAL_LOGO_HEIGHT: Record<'sm' | 'md' | 'lg', number> = {
   sm: 32,
   md: 40,
   lg: 48,
 };
 
+const VERTICAL_LOGO_HEIGHT: Record<'sm' | 'md' | 'lg', number> = {
+  sm: 64,
+  md: 80,
+  lg: 96,
+};
+
 /**
- * Recreación geométrica del logosímbolo oficial de la ESAP (diseño de Dicken Castro):
- * pirámide triangular de 10 círculos (filas 1-2-3-4) con separación X/4 y las
- * letras E-S-A-P caladas en la fila inferior.
- *
- * Planimetría base: diámetro X = 16 (radio 8), separación X/4 = 4, paso horizontal = 20,
- * paso vertical = 20 * √3 / 2 ≈ 17.32.
+ * La marca usa exclusivamente las composiciones oficiales horizontal y vertical.
  */
 export function EsapLogo({
   compact = false,
   showVigilada = false,
   derivedName,
   inverted = false,
+  orientation = 'horizontal',
   size = 'md',
   className = '',
 }: EsapLogoProps) {
-  const maskId = `esap-pyramid-mask-${useId().replace(/:/g, '')}`;
-  const height = SYMBOL_HEIGHT[size];
-  const width = Math.round((height * 84) / 72);
-
-  const symbolFillClass = inverted
-    ? 'fill-white'
-    : 'fill-[#0F62AC] dark:fill-white';
+  const logoOrientation = compact ? 'vertical' : orientation;
+  const logoHeight =
+    logoOrientation === 'vertical'
+      ? VERTICAL_LOGO_HEIGHT[size]
+      : HORIZONTAL_LOGO_HEIGHT[size];
+  const logoWidth =
+    logoOrientation === 'vertical'
+      ? logoHeight
+      : Math.round((logoHeight * 1472) / 450);
+  const logoVariant = logoOrientation === 'vertical' ? 'Vertical' : 'Horizontal';
+  const colorLogoSrc = `/assets/Logo-ESAP-${logoVariant}-Color.png`;
+  const whiteLogoSrc = `/assets/Logo-ESAP-${logoVariant}-Blanco.png`;
 
   const dividerClass = inverted
     ? 'bg-white/40'
@@ -68,83 +75,38 @@ export function EsapLogo({
           </span>
           <span
             className={`w-px shrink-0 ${dividerClass}`}
-            style={{ height: `${height}px` }}
+            style={{ height: `${logoHeight}px` }}
             aria-hidden="true"
           />
         </div>
       )}
 
       <div className="inline-flex items-center gap-2.5 shrink-0">
-        <svg
-          width={width}
-          height={height}
-          viewBox="0 0 84 72"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          role="img"
-          aria-label="Logosímbolo institucional de la Escuela Superior de Administración Pública ESAP"
-          className="shrink-0"
-        >
-          <defs>
-            <mask id={maskId}>
-              <rect x="0" y="0" width="84" height="72" fill="black" />
-              {/* Fila 1 (1 círculo) */}
-              <circle cx="42" cy="10" r="8" fill="white" />
-              {/* Fila 2 (2 círculos) */}
-              <circle cx="32" cy="27.32" r="8" fill="white" />
-              <circle cx="52" cy="27.32" r="8" fill="white" />
-              {/* Fila 3 (3 círculos) */}
-              <circle cx="22" cy="44.64" r="8" fill="white" />
-              <circle cx="42" cy="44.64" r="8" fill="white" />
-              <circle cx="62" cy="44.64" r="8" fill="white" />
-              {/* Fila 4 (4 círculos con letras E S A P caladas) */}
-              <circle cx="12" cy="61.96" r="8" fill="white" />
-              <circle cx="32" cy="61.96" r="8" fill="white" />
-              <circle cx="52" cy="61.96" r="8" fill="white" />
-              <circle cx="72" cy="61.96" r="8" fill="white" />
-
-              {/* Calado tipográfico E - S - A - P en negro dentro de la máscara */}
-              <g
-                fill="black"
-                fontFamily="'Nunito Sans', Arial, sans-serif"
-                fontWeight="900"
-                fontSize="11.2"
-                textAnchor="middle"
-                dominantBaseline="central"
-              >
-                <text x="12" y="62.2">E</text>
-                <text x="32" y="62.2">S</text>
-                <text x="52" y="62.2">A</text>
-                <text x="72" y="62.2">P</text>
-              </g>
-            </mask>
-          </defs>
-          <rect
-            x="0"
-            y="0"
-            width="84"
-            height="72"
-            mask={`url(#${maskId})`}
-            className={symbolFillClass}
+        {inverted ? (
+          <img
+            src={whiteLogoSrc}
+            alt="Escuela Superior de Administración Pública - ESAP"
+            className="shrink-0"
+            width={logoWidth}
+            height={logoHeight}
           />
-        </svg>
-
-        {!compact && !derivedName && (
-          <div className="flex flex-col justify-center leading-tight">
-            <span
-              className={`font-black tracking-[0.06em] ${size === 'sm' ? 'text-base' : 'text-lg'} ${primaryTextClass}`}
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
-              ESAP
-            </span>
-            <span
-              className={`text-[10.5px] font-semibold tracking-tight whitespace-nowrap ${
-                inverted ? 'text-white/85' : 'text-[#808080] dark:text-slate-300'
-              }`}
-            >
-              Escuela Superior de Administración Pública
-            </span>
-          </div>
+        ) : (
+          <>
+            <img
+              src={colorLogoSrc}
+              alt="Escuela Superior de Administración Pública - ESAP"
+              className="shrink-0 dark:hidden"
+              width={logoWidth}
+              height={logoHeight}
+            />
+            <img
+              src={whiteLogoSrc}
+              alt="Escuela Superior de Administración Pública - ESAP"
+              className="hidden shrink-0 dark:block"
+              width={logoWidth}
+              height={logoHeight}
+            />
+          </>
         )}
       </div>
 
@@ -152,7 +114,7 @@ export function EsapLogo({
         <>
           <span
             className={`w-px shrink-0 ${dividerClass}`}
-            style={{ height: `${Math.round(height * 0.85)}px` }}
+            style={{ height: `${Math.round(logoHeight * 0.85)}px` }}
             aria-hidden="true"
           />
           <div className="flex flex-col justify-center leading-tight min-w-0">
@@ -168,7 +130,7 @@ export function EsapLogo({
                 inverted ? 'text-white/80' : 'text-[#808080] dark:text-slate-400'
               }`}
             >
-              Escuela Superior de Administración Pública
+              ESAP
             </span>
           </div>
         </>
