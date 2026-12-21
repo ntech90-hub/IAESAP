@@ -110,6 +110,7 @@ export interface DocumentRecord {
   anythingLLMSyncedAt?: string | null;
   anythingLLMSyncError?: string | null;
   workspaceId?: string | null;
+  workspaceIds?: string[];
   createdAt: string;
   updatedAt: string;
 }

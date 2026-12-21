@@ -89,6 +89,22 @@ CREATE TABLE documents (
     CONSTRAINT uq_documents_checksum UNIQUE (checksum_sha256)
 );
 
+CREATE TABLE workspaces (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug        VARCHAR(120) NOT NULL UNIQUE,
+    name        VARCHAR(150) NOT NULL,
+    description TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE document_workspaces (
+    document_id  UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (document_id, workspace_id)
+);
+
 -- IMPORTANTE: La dimensión 1024 corresponde exactamente al modelo bge-m3 en Ollama.
 -- Cambiar de modelo/dimensión requiere migración nueva y reindexación completa.
 CREATE TABLE document_chunks (
@@ -119,11 +135,13 @@ CREATE TRIGGER trg_admins_updated_at BEFORE UPDATE ON admins FOR EACH ROW EXECUT
 CREATE TRIGGER trg_users_updated_at BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER trg_conversations_updated_at BEFORE UPDATE ON conversations FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER trg_documents_updated_at BEFORE UPDATE ON documents FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER trg_workspaces_updated_at BEFORE UPDATE ON workspaces FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 CREATE INDEX idx_users_entity_trgm ON users USING gin (LOWER(entity) gin_trgm_ops);
 CREATE INDEX idx_conversations_user_created ON conversations (user_id, created_at DESC);
 CREATE INDEX idx_messages_conversation_created ON messages (conversation_id, created_at ASC);
 CREATE INDEX idx_documents_status_created ON documents (status, created_at DESC);
+CREATE INDEX idx_document_workspaces_workspace ON document_workspaces (workspace_id);
 CREATE INDEX idx_chunks_document_id ON document_chunks (document_id);
 CREATE INDEX idx_chunks_embedding_hnsw ON document_chunks USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64);
 CREATE INDEX idx_audit_logs_admin_created ON audit_logs (admin_id, created_at DESC);

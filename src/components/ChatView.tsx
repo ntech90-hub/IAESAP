@@ -57,9 +57,9 @@ const QUICK_ACTIONS = [
 ];
 
 const EXAMPLE_PROMPTS = [
-  '¿Cuáles son los entregables y el cronograma del proyecto?',
-  '¿Qué tiempos de respuesta (SLA) aplican para incidentes críticos?',
-  '¿Cómo pueden los funcionarios ejercer sus derechos ARCO según la Ley 1581?',
+  '¿Los requisitos habilitantes (jurídicos, financieros, técnicos y de experiencia) son proporcionales al objeto y no restringen artificialmente la pluralidad de oferentes?',
+  '¿La modalidad elegida (licitación pública, selección abreviada, mérito, mínima cuantía o contratación directa) corresponde legalmente al objeto y a la cuantía?',
+  '¿Está claramente delimitada la frontera entre supervisión (entidad) e interventoría (cuando aplique por ley o complejidad) para evitar vacíos o coadministración?',
 ];
 
 function stripReasoningText(content: string): string {

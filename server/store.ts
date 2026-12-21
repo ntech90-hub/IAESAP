@@ -173,6 +173,17 @@ class LocalStore {
         const raw = fs.readFileSync(this.filePath, 'utf8');
         const parsed = JSON.parse(raw) as StoreData;
         if (parsed && Array.isArray(parsed.admins) && Array.isArray(parsed.documents)) {
+          parsed.documents = parsed.documents.map((doc) => {
+            const workspaceIds = Array.from(new Set([
+              ...(Array.isArray(doc.workspaceIds) ? doc.workspaceIds : []),
+              ...(doc.workspaceId ? [doc.workspaceId] : []),
+            ]));
+            return {
+              ...doc,
+              workspaceIds,
+              workspaceId: workspaceIds[0] ?? null,
+            };
+          });
           return {
             ...parsed,
             users: Array.isArray(parsed.users) ? parsed.users : [],
@@ -406,11 +417,12 @@ class LocalStore {
     const idx = this.data.workspaces.findIndex((w) => w.id === id);
     if (idx === -1) return false;
     this.data.workspaces.splice(idx, 1);
-    // Also detach documents from this workspace
+    // Detach documents from this workspace in both the legacy and multi-workspace fields.
     for (const doc of this.data.documents) {
-      if (doc.workspaceId === id) {
-        doc.workspaceId = null;
-      }
+      const workspaceIds = (doc.workspaceIds ?? (doc.workspaceId ? [doc.workspaceId] : []))
+        .filter((workspaceId) => workspaceId !== id);
+      doc.workspaceIds = workspaceIds;
+      doc.workspaceId = workspaceIds[0] ?? null;
     }
     this.persist();
     return true;
@@ -470,7 +482,12 @@ class LocalStore {
     if (!workspace || docs.some((doc) => !doc)) return false;
     const now = new Date().toISOString();
     for (const doc of docs) {
-      doc!.workspaceId = workspaceId;
+      const workspaceIds = Array.from(new Set([
+        ...(doc!.workspaceIds ?? (doc!.workspaceId ? [doc!.workspaceId] : [])),
+        workspaceId,
+      ]));
+      doc!.workspaceIds = workspaceIds;
+      doc!.workspaceId = workspaceIds[0];
       doc!.updatedAt = now;
     }
     this.persist();

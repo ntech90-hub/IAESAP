@@ -296,11 +296,16 @@ export const api = {
     );
   },
 
-  uploadDocument: (file: File, name: string, workspaceId?: string) => {
+  uploadDocument: (file: File, name: string, workspaceIdOrIds?: string | string[]) => {
     const formData = new FormData();
     formData.append('file', file);
     if (name.trim()) formData.append('name', name.trim());
-    if (workspaceId?.trim()) formData.append('workspaceId', workspaceId.trim());
+    const workspaceIds = Array.isArray(workspaceIdOrIds)
+      ? workspaceIdOrIds
+      : (workspaceIdOrIds?.trim() ? [workspaceIdOrIds.trim()] : []);
+    for (const workspaceId of workspaceIds) {
+      formData.append('workspaceIds', workspaceId);
+    }
     return requestJson<{ document: AdminDocument; sync: AnythingLLMSyncResult }>(
       '/api/admin/documents',
       { method: 'POST', body: formData },

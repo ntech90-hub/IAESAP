@@ -81,6 +81,7 @@ export interface ReadyDocument {
   scope?: DocumentScope;
   conversationId?: string | null;
   workspaceId?: string | null;
+  workspaceIds?: string[];
   citationReference?: string | null;
   fileSizeBytes?: number;
   chunkCount: number;
@@ -123,6 +124,7 @@ export interface AdminDocument {
   anythingLLMSyncedAt?: string | null;
   anythingLLMSyncError?: string | null;
   workspaceId?: string | null;
+  workspaceIds?: string[];
   createdAt: string;
 }
 

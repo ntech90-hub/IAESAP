@@ -66,7 +66,7 @@ export function AdminView({ darkMode, onToggleTheme, onBack }: AdminViewProps) {
 
   // Document actions
   const [uploadName, setUploadName] = useState('');
-  const [uploadWorkspaceId, setUploadWorkspaceId] = useState('');
+  const [uploadWorkspaceIds, setUploadWorkspaceIds] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [importingCsv, setImportingCsv] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -143,8 +143,9 @@ export function AdminView({ darkMode, onToggleTheme, onBack }: AdminViewProps) {
     setUploading(true);
     setBanner(null);
     try {
-      const res = await api.uploadDocument(file, uploadName, uploadWorkspaceId || undefined);
+      const res = await api.uploadDocument(file, uploadName, uploadWorkspaceIds);
       setUploadName('');
+      setUploadWorkspaceIds([]);
       if (fileInputRef.current) fileInputRef.current.value = '';
       const syncText =
         res.sync && res.sync.failed > 0
@@ -472,19 +473,32 @@ export function AdminView({ darkMode, onToggleTheme, onBack }: AdminViewProps) {
                     placeholder="Nombre visible (opcional)"
                     className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm text-[#333333] focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
-                  <select
-                    value={uploadWorkspaceId}
-                    onChange={(e) => setUploadWorkspaceId(e.target.value)}
-                    aria-label="Workspace destino"
-                    className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm text-[#333333] focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  <div
+                    aria-label="Workspaces destino"
+                    className="max-h-28 overflow-y-auto rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                   >
-                    <option value="">Workspace por defecto (asignar después)</option>
-                    {workspaces.map((ws) => (
-                      <option key={ws.id} value={ws.id}>
-                        {ws.name} ({ws.slug})
-                      </option>
-                    ))}
-                  </select>
+                    {workspaces.length === 0 ? (
+                      <span className="text-xs text-slate-500">Sin workspaces disponibles</span>
+                    ) : (
+                      workspaces.map((ws) => (
+                        <label key={ws.id} className="flex items-center gap-2 py-1">
+                          <input
+                            type="checkbox"
+                            checked={uploadWorkspaceIds.includes(ws.id)}
+                            onChange={(e) =>
+                              setUploadWorkspaceIds((current) =>
+                                e.target.checked
+                                  ? [...current, ws.id]
+                                  : current.filter((id) => id !== ws.id),
+                              )
+                            }
+                            className="h-4 w-4 rounded border-slate-300 text-[#0F62AC]"
+                          />
+                          <span className="truncate">{ws.name} ({ws.slug})</span>
+                        </label>
+                      ))
+                    )}
+                  </div>
                 </div>
                 <div>
                   <input
@@ -618,9 +632,13 @@ export function AdminView({ darkMode, onToggleTheme, onBack }: AdminViewProps) {
                           <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
                             {isTemp
                               ? 'Solo sesión de chat'
-                              : doc.workspaceId
-                                ? workspaceMap.get(doc.workspaceId) ?? 'Desconocido'
-                                : 'Sin asignar'}
+                              : (doc.workspaceIds?.length
+                                  ? doc.workspaceIds
+                                      .map((workspaceId) => workspaceMap.get(workspaceId) ?? 'Desconocido')
+                                      .join(', ')
+                                  : doc.workspaceId
+                                    ? workspaceMap.get(doc.workspaceId) ?? 'Desconocido'
+                                    : 'Sin asignar')}
                           </td>
                           <td className="px-4 py-3 text-xs">
                             {isTemp ? (

@@ -56,7 +56,7 @@ import {
   saveUploadedFile,
   supportsLocalTextExtraction,
 } from './server/fileStorage.ts';
-import type { DocumentRecord, SourceCitation } from './server/types.ts';
+import type { DocumentRecord, SourceCitation, WorkspaceRecord } from './server/types.ts';
 
 function sanitizeDocForAdmin(doc: DocumentRecord) {
   const { storagePath: _hidden, ...safe } = doc;
@@ -64,6 +64,9 @@ function sanitizeDocForAdmin(doc: DocumentRecord) {
     ...safe,
     scope: doc.scope ?? 'permanent',
     sourceKind: doc.sourceKind ?? detectSourceKind(doc.originalFilename),
+    workspaceIds: doc.workspaceIds?.filter((id, index, ids) =>
+      id && ids.indexOf(id) === index
+    ) ?? (doc.workspaceId ? [doc.workspaceId] : []),
   };
 }
 
@@ -82,6 +85,9 @@ function sanitizeDocForUser(doc: DocumentRecord) {
     indexedAt: doc.indexedAt,
     uploadedBy: doc.uploadedBy,
     workspaceId: doc.workspaceId ?? null,
+    workspaceIds: doc.workspaceIds?.filter((id, index, ids) =>
+      id && ids.indexOf(id) === index
+    ) ?? (doc.workspaceId ? [doc.workspaceId] : []),
     anythingLLMSyncError: doc.anythingLLMSyncError ?? null,
   };
 }
@@ -236,7 +242,10 @@ async function startServer() {
         name: workspace.name,
         description: workspace.description ?? '',
         documentCount: documents.filter(
-          (document) => document.status === 'ready' && document.workspaceId === workspace.id,
+          (document) => document.status === 'ready' && (
+            document.workspaceIds?.includes(workspace.id)
+            || (!document.workspaceIds?.length && document.workspaceId === workspace.id)
+          ),
         ).length,
       })),
     });
@@ -312,7 +321,10 @@ async function startServer() {
     res.json({
       workspaces: workspaces.map((workspace) => ({
         ...workspace,
-        documentCount: documents.filter((document) => document.workspaceId === workspace.id).length,
+        documentCount: documents.filter((document) =>
+          document.workspaceIds?.includes(workspace.id)
+          || (!document.workspaceIds?.length && document.workspaceId === workspace.id)
+        ).length,
       })),
     });
   });
@@ -416,17 +428,6 @@ async function startServer() {
       return;
     }
 
-    const assignedElsewhere = foundDocuments.filter(
-      (document) => document.workspaceId && document.workspaceId !== id,
-    );
-    if (assignedElsewhere.length > 0) {
-      res.status(409).json({
-        error: 'Uno o más documentos ya pertenecen a otro workspace.',
-        documentIds: assignedElsewhere.map((document) => document.id),
-      });
-      return;
-    }
-
     if (!store.assignDocumentsToWorkspace(documentIds, id)) {
       res.status(409).json({ error: 'No se pudieron asignar los documentos al workspace.' });
       return;
@@ -465,7 +466,10 @@ async function startServer() {
         const scope = d.scope ?? 'permanent';
         if (scope === 'permanent') {
           if (user?.workspaceId) {
-            return d.workspaceId === user.workspaceId || !d.workspaceId;
+            const workspaceIds = d.workspaceIds?.length
+              ? d.workspaceIds
+              : (d.workspaceId ? [d.workspaceId] : []);
+            return workspaceIds.includes(user.workspaceId) || workspaceIds.length === 0;
           }
           return true;
         }
@@ -1002,18 +1006,33 @@ async function startServer() {
     const groups = new Map<string, DocumentRecord[]>();
     const invalidWorkspaceDocuments: DocumentRecord[] = [];
     for (const document of documents) {
-      const workspace = document.workspaceId ? store.findWorkspaceById(document.workspaceId) : undefined;
-      if (document.workspaceId && !workspace) {
-        invalidWorkspaceDocuments.push(document);
-        store.updateDocument(document.id, {
-          anythingLLMSyncError: 'El workspace asignado ya no existe en el almacenamiento local.',
-        });
+      const workspaceIds = document.workspaceIds?.length
+        ? document.workspaceIds
+        : (document.workspaceId ? [document.workspaceId] : []);
+      if (workspaceIds.length === 0) {
+        const slug = config.anythingLLM.chatModel;
+        const group = groups.get(slug) ?? [];
+        group.push(document);
+        groups.set(slug, group);
         continue;
       }
-      const slug = workspace?.slug ?? config.anythingLLM.chatModel;
-      const group = groups.get(slug) ?? [];
-      group.push(document);
-      groups.set(slug, group);
+      let hasValidWorkspace = false;
+      for (const workspaceId of workspaceIds) {
+        const workspace = store.findWorkspaceById(workspaceId);
+        if (!workspace) {
+          invalidWorkspaceDocuments.push(document);
+          continue;
+        }
+        hasValidWorkspace = true;
+        const group = groups.get(workspace.slug) ?? [];
+        if (!group.some((item) => item.id === document.id)) group.push(document);
+        groups.set(workspace.slug, group);
+      }
+      if (!hasValidWorkspace) {
+        store.updateDocument(document.id, {
+          anythingLLMSyncError: 'Ninguno de los workspaces asignados existe en el almacenamiento local.',
+        });
+      }
     }
 
     const results = await Promise.all(
@@ -1052,13 +1071,20 @@ async function startServer() {
       return;
     }
 
-    const rawWorkspaceId =
-      typeof req.body?.workspaceId === 'string' && req.body.workspaceId.trim()
-        ? req.body.workspaceId.trim()
-        : null;
-    const targetWorkspace = rawWorkspaceId ? store.findWorkspaceById(rawWorkspaceId) : undefined;
-    if (rawWorkspaceId && !targetWorkspace) {
-      res.status(404).json({ error: 'El workspace seleccionado no existe.' });
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawWorkspaceIds = Array.isArray(body.workspaceIds)
+      ? body.workspaceIds.filter((id): id is string =>
+          typeof id === 'string' && id.trim().length > 0
+        ).map((id) => id.trim())
+      : (typeof body.workspaceId === 'string' && body.workspaceId.trim()
+        ? [body.workspaceId.trim()]
+        : []);
+    const workspaceIds: string[] = Array.from(new Set(rawWorkspaceIds));
+    const targetWorkspaces = workspaceIds
+      .map((workspaceId) => store.findWorkspaceById(workspaceId))
+      .filter((workspace): workspace is WorkspaceRecord => Boolean(workspace));
+    if (workspaceIds.length !== targetWorkspaces.length) {
+      res.status(404).json({ error: 'Uno o más workspaces seleccionados no existen.' });
       return;
     }
 
@@ -1071,9 +1097,26 @@ async function startServer() {
     const checksum = crypto.createHash('sha256').update(file.buffer).digest('hex');
     const existing = store.findDocumentByChecksum(checksum);
     if (existing && (existing.scope ?? 'permanent') === 'permanent') {
-      res.status(409).json({
-        error: `Este documento ya se encuentra cargado como "${existing.name}".`,
+      const assignments = Array.from(new Set([
+        ...(existing.workspaceIds ?? (existing.workspaceId ? [existing.workspaceId] : [])),
+        ...workspaceIds,
+      ]));
+      store.updateDocument(existing.id, {
+        workspaceIds: assignments,
+        workspaceId: assignments[0] ?? null,
       });
+      const syncResults = await Promise.all(
+        (targetWorkspaces.length > 0 ? targetWorkspaces : [{ slug: config.anythingLLM.chatModel }]).map(
+          (workspace) => syncDocumentsToAnythingLLM([existing], workspace.slug),
+        ),
+      );
+      const sync = {
+        total: syncResults.reduce((total, result) => total + result.total, 0),
+        synced: syncResults.reduce((total, result) => total + result.synced, 0),
+        failed: syncResults.reduce((total, result) => total + result.failed, 0),
+        errors: syncResults.flatMap((result) => result.errors),
+      };
+      res.status(200).json({ document: sanitizeDocForAdmin(store.findDocumentById(existing.id)!), sync });
       return;
     }
 
@@ -1088,7 +1131,8 @@ async function startServer() {
       sourceKind,
       scope: 'permanent',
       storagePath,
-      workspaceId: targetWorkspace?.id ?? null,
+      workspaceId: targetWorkspaces[0]?.id ?? null,
+      workspaceIds,
       fileSizeBytes: file.size,
       checksumSha256: checksum,
       status: 'processing',
@@ -1152,8 +1196,20 @@ async function startServer() {
         indexedAt: new Date().toISOString(),
       });
 
-      const targetSlug = targetWorkspace?.slug ?? config.anythingLLM.chatModel;
-      const sync = await syncDocumentsToAnythingLLM([updated!], targetSlug);
+      const targetSyncWorkspaces = targetWorkspaces.length > 0
+        ? targetWorkspaces
+        : [{ slug: config.anythingLLM.chatModel }];
+      const syncResults = await Promise.all(
+        targetSyncWorkspaces.map((workspace) =>
+          syncDocumentsToAnythingLLM([updated!], workspace.slug),
+        ),
+      );
+      const sync = {
+        total: syncResults.reduce((total, result) => total + result.total, 0),
+        synced: syncResults.reduce((total, result) => total + result.synced, 0),
+        failed: syncResults.reduce((total, result) => total + result.failed, 0),
+        errors: syncResults.flatMap((result) => result.errors),
+      };
 
       store.addAuditLog({
         adminId: req.session!.sub,
@@ -1165,7 +1221,7 @@ async function startServer() {
           name: doc.name,
           format: sourceKind,
           scope: 'permanent',
-          workspaceSlug: targetSlug,
+          workspaceSlugs: targetSyncWorkspaces.map((workspace) => workspace.slug),
           chunks: enrichedChunks.length,
           anythingLLMSynced: sync.failed === 0,
         },
@@ -1329,9 +1385,14 @@ async function startServer() {
     deleteStoredFile(removed?.storagePath);
 
     if ((doc.scope ?? 'permanent') === 'permanent' && doc.anythingLLMDocPath) {
-      const workspace = doc.workspaceId ? store.findWorkspaceById(doc.workspaceId) : undefined;
-      if (workspace) {
-        await removeDocumentFromWorkspace(workspace.slug, doc.anythingLLMDocPath);
+      const workspaceIds = doc.workspaceIds?.length
+        ? doc.workspaceIds
+        : (doc.workspaceId ? [doc.workspaceId] : []);
+      for (const workspaceId of workspaceIds) {
+        const workspace = store.findWorkspaceById(workspaceId);
+        if (workspace) {
+          await removeDocumentFromWorkspace(workspace.slug, doc.anythingLLMDocPath);
+        }
       }
       await removeAnythingLLMDocuments([doc.anythingLLMDocPath]);
     }

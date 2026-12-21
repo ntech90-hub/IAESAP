@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -50,18 +50,6 @@ export default function DocumentAssigner({
   );
   const workspaceMap = new Map(workspaces.map((ws) => [ws.id, ws.name]));
 
-  // Al cambiar de workspace, limpiar selección de documentos asignados a otro workspace
-  useEffect(() => {
-    const filtered = selectedDocIds.filter((id) => {
-      const doc = readyDocs.find((d) => d.id === id);
-      return doc && (!doc.workspaceId || doc.workspaceId === selectedWorkspaceId);
-    });
-    if (filtered.length !== selectedDocIds.length) {
-      setValue('documentIds', filtered, { shouldValidate: false });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedWorkspaceId]);
-
   const handleToggleDoc = (id: string) => {
     const next = selectedDocIds.includes(id)
       ? selectedDocIds.filter((item) => item !== id)
@@ -69,9 +57,7 @@ export default function DocumentAssigner({
     setValue('documentIds', next, { shouldValidate: true });
   };
 
-  const assignableDocs = readyDocs.filter(
-    (doc) => !doc.workspaceId || doc.workspaceId === selectedWorkspaceId,
-  );
+  const assignableDocs = readyDocs;
 
   const handleSelectAllAssignable = () => {
     if (assignableDocs.length === 0) return;
@@ -174,32 +160,28 @@ export default function DocumentAssigner({
           ) : (
             <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto rounded-md border border-[#D8E0EA] bg-[#F5F7FA]/60 p-3 sm:grid-cols-2 dark:border-slate-700 dark:bg-slate-950/60">
               {readyDocs.map((doc) => {
-                const assignedOther =
-                  Boolean(doc.workspaceId) &&
-                  Boolean(selectedWorkspaceId) &&
-                  doc.workspaceId !== selectedWorkspaceId;
-                const assignedOtherName = doc.workspaceId
-                  ? workspaceMap.get(doc.workspaceId) ?? 'otro workspace'
-                  : null;
+                const docWorkspaceIds = doc.workspaceIds?.length
+                  ? doc.workspaceIds
+                  : (doc.workspaceId ? [doc.workspaceId] : []);
+                const assignedNames = docWorkspaceIds
+                  .map((workspaceId) => workspaceMap.get(workspaceId))
+                  .filter((name): name is string => Boolean(name));
                 const isAssignedHere =
-                  Boolean(selectedWorkspaceId) && doc.workspaceId === selectedWorkspaceId;
+                  Boolean(selectedWorkspaceId) && docWorkspaceIds.includes(selectedWorkspaceId);
                 const checked = selectedDocIds.includes(doc.id);
 
                 return (
                   <label
                     key={doc.id}
                     className={`flex items-start gap-2.5 rounded-md border p-2.5 text-left transition-colors ${
-                      assignedOther
-                        ? 'cursor-not-allowed border-slate-200 bg-slate-100/70 opacity-60 dark:border-slate-800 dark:bg-slate-900/40'
-                        : checked
-                          ? 'cursor-pointer border-[#0F62AC] bg-[#0F62AC]/5 dark:border-[#3C8CDC] dark:bg-[#0F62AC]/20'
-                          : 'cursor-pointer border-[#D8E0EA] bg-white hover:border-[#0F62AC]/50 dark:border-slate-800 dark:bg-[#0F2038]'
+                      checked
+                        ? 'cursor-pointer border-[#0F62AC] bg-[#0F62AC]/5 dark:border-[#3C8CDC] dark:bg-[#0F62AC]/20'
+                        : 'cursor-pointer border-[#D8E0EA] bg-white hover:border-[#0F62AC]/50 dark:border-slate-800 dark:bg-[#0F2038]'
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={assignedOther}
                       onChange={() => handleToggleDoc(doc.id)}
                       className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0F62AC] focus:ring-[#0F62AC]"
                     />
@@ -210,8 +192,8 @@ export default function DocumentAssigner({
                       <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">
                         {isAssignedHere
                           ? 'Ya asignado a este workspace'
-                          : assignedOtherName
-                            ? `En: ${assignedOtherName}`
+                          : assignedNames.length > 0
+                            ? `Asignado a: ${assignedNames.join(', ')}`
                             : `${doc.chunkCount} fragmentos · sin asignar`}
                       </span>
                     </span>
