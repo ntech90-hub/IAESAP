@@ -19,7 +19,11 @@ export const config = {
   sessionSecret:
     process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
       ? process.env.SESSION_SECRET
-      : crypto.createHash('sha256').update(process.cwd() + '-consulta-documental-dev').digest('hex'),
+      : crypto.randomBytes(32).toString('hex'),
+  sessionTtl: {
+    userSec: toInt(process.env.USER_SESSION_TTL_SEC, 60 * 60 * 24 * 30),
+    adminSec: toInt(process.env.ADMIN_SESSION_TTL_SEC, 60 * 60 * 8),
+  },
   anythingLLM: {
     baseUrl: (process.env.ANYTHINGLLM_BASE_URL ?? '').trim().replace(/\/+$/, ''),
     apiKey: process.env.ANYTHINGLLM_API_KEY ?? '',
@@ -45,7 +49,7 @@ export const config = {
   adminSeed: {
     email: (process.env.ADMIN_SEED_EMAIL ?? 'admin@entidad.gov.co').trim().toLowerCase(),
     fullName: (process.env.ADMIN_SEED_FULL_NAME ?? 'Administrador del Sistema').trim(),
-    password: process.env.ADMIN_SEED_PASSWORD ?? 'Admin2026!Segura',
+    password: (process.env.ADMIN_SEED_PASSWORD ?? '').trim(),
   },
   dataFile: process.env.DATA_STORE_PATH ?? 'data/store.json',
   uploadMaxBytes: 20 * 1024 * 1024, // 20 MB

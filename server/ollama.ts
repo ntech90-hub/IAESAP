@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { config } from './config.ts';
 import { buildSystemPrompt, type PromptContextItem } from './rag.ts';
 import { anythingLLMRoot, type AnythingLLMAttachment } from './anythingllm.ts';
+import { validateOutboundUrl } from './security.ts';
 import type { MessageRecord, SourceCitation } from './types.ts';
 
 interface QueueWaiter {
@@ -251,7 +252,9 @@ export async function streamRagAnswer(params: {
           }${contextBlock}`
         : question;
 
-      const endpoint = `${anythingLLMRoot()}/api/v1/workspace/${encodeURIComponent(slug)}/stream-chat`;
+      const endpoint = validateOutboundUrl(
+        `${anythingLLMRoot()}/api/v1/workspace/${encodeURIComponent(slug)}/stream-chat`,
+      );
       const payload: Record<string, unknown> = {
         message: messageText,
         mode: 'chat',
@@ -263,13 +266,14 @@ export async function streamRagAnswer(params: {
       }
 
       const res = await fetchOllamaWithRetry(
-        endpoint,
+        endpoint.toString(),
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${config.anythingLLM.apiKey}`,
           },
+          redirect: 'manual',
           body: JSON.stringify(payload),
         },
         signal,

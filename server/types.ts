@@ -140,6 +140,10 @@ export interface AuditLogRecord {
   targetId: string | null;
   metadata: Record<string, unknown>;
   ipAddress: string | null;
+  requestId?: string | null;
+  afterHours?: boolean;
+  prevHash?: string | null;
+  entryHash?: string | null;
   createdAt: string;
 }
 

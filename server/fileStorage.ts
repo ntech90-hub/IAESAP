@@ -141,7 +141,7 @@ export function supportsLocalTextExtraction(filename: string): boolean {
 function ensureUploadDir(scope: 'permanent' | 'temporary'): string {
   const dir = path.join(UPLOAD_ROOT, scope);
   if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   return dir;
 }
@@ -176,7 +176,7 @@ export function saveUploadedFile(
   const dir = ensureUploadDir(scope);
   const fileName = `${crypto.randomUUID()}${safeExt}`;
   const fullPath = path.join(dir, fileName);
-  fs.writeFileSync(fullPath, buffer);
+  fs.writeFileSync(fullPath, buffer, { mode: 0o600 });
   return `${scope}/${fileName}`;
 }
 

@@ -3,6 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { config } from './config.ts';
 import { hashPassword } from './auth.ts';
+import { computeAuditEntryHash, isOutsideBusinessHoursCot, safeEqualHex } from './security.ts';
 import type {
   AdminRecord,
   AuditLogRecord,
@@ -22,17 +23,26 @@ function buildInitialSeed(): StoreData {
   const doc1Id = crypto.randomUUID();
   const doc2Id = crypto.randomUUID();
 
-  const admin: AdminRecord = {
-    id: adminId,
-    email: config.adminSeed.email,
-    fullName: config.adminSeed.fullName,
-    passwordHash: hashPassword(config.adminSeed.password),
-    role: 'superadmin',
-    isActive: true,
-    lastLoginAt: null,
-    createdAt: now,
-    updatedAt: now,
-  };
+  const hasSeedPassword = config.adminSeed.password.length >= 8;
+  const admin: AdminRecord | null = hasSeedPassword
+    ? {
+        id: adminId,
+        email: config.adminSeed.email,
+        fullName: config.adminSeed.fullName,
+        passwordHash: hashPassword(config.adminSeed.password),
+        role: 'superadmin',
+        isActive: true,
+        lastLoginAt: null,
+        createdAt: now,
+        updatedAt: now,
+      }
+    : null;
+  if (!hasSeedPassword) {
+    console.warn(
+      '[store] ADMIN_SEED_PASSWORD no está configurado (mín. 8 caracteres). Configura el secreto en las variables de entorno antes de crear el primer administrador.',
+    );
+  }
+  const uploadedByName = admin?.fullName ?? config.adminSeed.fullName;
 
   const sampleDoc1Chunks: DocumentChunkRecord[] = [
     {
@@ -109,7 +119,7 @@ function buildInitialSeed(): StoreData {
       errorMessage: null,
       chunkCount: sampleDoc1Chunks.length,
       uploadedBy: adminId,
-      uploadedByName: admin.fullName,
+      uploadedByName,
       indexedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -127,15 +137,30 @@ function buildInitialSeed(): StoreData {
       errorMessage: null,
       chunkCount: sampleDoc2Chunks.length,
       uploadedBy: adminId,
-      uploadedByName: admin.fullName,
+      uploadedByName,
       indexedAt: now,
       createdAt: now,
       updatedAt: now,
     },
   ];
 
+  const initLogBase = {
+    id: crypto.randomUUID(),
+    adminId: admin?.id ?? null,
+    adminEmail: admin?.email ?? null,
+    action: 'SYSTEM_INITIALIZED',
+    targetType: 'system',
+    targetId: null,
+    metadata: { documentsSeeded: documents.length },
+    ipAddress: '127.0.0.1',
+    requestId: null,
+    afterHours: isOutsideBusinessHoursCot(now),
+    createdAt: now,
+  };
+  const initPrevHash = 'GENESIS';
+
   return {
-    admins: [admin],
+    admins: admin ? [admin] : [],
     users: [],
     conversations: [],
     messages: [],
@@ -144,15 +169,9 @@ function buildInitialSeed(): StoreData {
     workspaces: [],
     auditLogs: [
       {
-        id: crypto.randomUUID(),
-        adminId,
-        adminEmail: admin.email,
-        action: 'SYSTEM_INITIALIZED',
-        targetType: 'system',
-        targetId: null,
-        metadata: { documentsSeeded: documents.length },
-        ipAddress: '127.0.0.1',
-        createdAt: now,
+        ...initLogBase,
+        prevHash: initPrevHash,
+        entryHash: computeAuditEntryHash(initLogBase, initPrevHash),
       },
     ],
   };
@@ -206,9 +225,11 @@ class LocalStore {
   private persist(target: StoreData = this.data): void {
     const dir = path.dirname(this.filePath);
     if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     }
-    fs.writeFileSync(this.filePath, JSON.stringify(target, null, 2), 'utf8');
+    const tmpPath = `${this.filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(target, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, this.filePath);
   }
 
   // Admins
@@ -586,16 +607,76 @@ class LocalStore {
       });
   }
 
-  // Audit Logs
-  addAuditLog(input: Omit<AuditLogRecord, 'id' | 'createdAt'>): AuditLogRecord {
-    const log: AuditLogRecord = {
+  // Audit Logs (tamper-evident SHA-256 hash chain)
+  addAuditLog(input: Omit<AuditLogRecord, 'id' | 'createdAt' | 'prevHash' | 'entryHash' | 'afterHours'>): AuditLogRecord {
+    const createdAt = new Date().toISOString();
+    const prevLog = this.data.auditLogs[this.data.auditLogs.length - 1];
+    const prevHash = prevLog?.entryHash ?? 'GENESIS';
+    const base = {
       id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
+      createdAt,
+      requestId: input.requestId ?? null,
+      afterHours: isOutsideBusinessHoursCot(createdAt),
       ...input,
+    };
+    const log: AuditLogRecord = {
+      ...base,
+      prevHash,
+      entryHash: computeAuditEntryHash(base, prevHash),
     };
     this.data.auditLogs.push(log);
     this.persist();
     return log;
+  }
+
+  verifyAuditLogChain(): {
+    totalEntries: number;
+    verifiedEntries: number;
+    legacyEntries: number;
+    valid: boolean;
+    brokenEntryId: string | null;
+  } {
+    let verifiedEntries = 0;
+    let legacyEntries = 0;
+    let expectedPrevHash: string | null = null;
+
+    for (const entry of this.data.auditLogs) {
+      if (!entry.entryHash) {
+        legacyEntries += 1;
+        expectedPrevHash = null;
+        continue;
+      }
+      const prevHash = entry.prevHash ?? 'GENESIS';
+      if (expectedPrevHash !== null && prevHash !== expectedPrevHash) {
+        return {
+          totalEntries: this.data.auditLogs.length,
+          verifiedEntries,
+          legacyEntries,
+          valid: false,
+          brokenEntryId: entry.id,
+        };
+      }
+      const recomputed = computeAuditEntryHash(entry, prevHash);
+      if (!safeEqualHex(entry.entryHash, recomputed)) {
+        return {
+          totalEntries: this.data.auditLogs.length,
+          verifiedEntries,
+          legacyEntries,
+          valid: false,
+          brokenEntryId: entry.id,
+        };
+      }
+      expectedPrevHash = entry.entryHash;
+      verifiedEntries += 1;
+    }
+
+    return {
+      totalEntries: this.data.auditLogs.length,
+      verifiedEntries,
+      legacyEntries,
+      valid: true,
+      brokenEntryId: null,
+    };
   }
 
   listAuditLogs(limit = 100): AuditLogRecord[] {
