@@ -29,12 +29,12 @@ export function ModalDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-xs sm:p-4"
     >
       <div
-        className={`w-full ${maxWidthClass} rounded-lg border border-[#D8E0EA] bg-white p-6 text-[#333333] shadow-xl dark:border-slate-700 dark:bg-[#0F2038] dark:text-slate-100`}
+        className={`flex max-h-[90dvh] w-full flex-col ${maxWidthClass} rounded-lg border border-[#D8E0EA] bg-white p-5 text-[#333333] shadow-xl sm:p-6 dark:border-slate-700 dark:bg-[#0F2038] dark:text-slate-100`}
       >
-        <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
           <h2 id={titleId} className="text-lg font-extrabold text-[#002E6D] dark:text-white">
             {title}
           </h2>
@@ -47,8 +47,8 @@ export function ModalDialog({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div>{children}</div>
-        {footer && <div className="mt-6 flex justify-end gap-2">{footer}</div>}
+        <div className="overflow-y-auto">{children}</div>
+        {footer && <div className="mt-5 flex shrink-0 justify-end gap-2 sm:mt-6">{footer}</div>}
       </div>
     </div>
   );

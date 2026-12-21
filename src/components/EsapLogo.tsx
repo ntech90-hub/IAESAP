@@ -113,20 +113,20 @@ export function EsapLogo({
       {!compact && derivedName && (
         <>
           <span
-            className={`w-px shrink-0 ${dividerClass}`}
+            className={`hidden w-px shrink-0 sm:inline-block ${dividerClass}`}
             style={{ height: `${Math.round(logoHeight * 0.85)}px` }}
             aria-hidden="true"
           />
-          <div className="flex flex-col justify-center leading-tight min-w-0">
+          <div className="hidden min-w-0 flex-col justify-center leading-tight sm:flex">
             <span
-              className={`${size === 'sm' ? 'text-sm' : 'text-[15px]'} font-bold tracking-tight whitespace-nowrap ${primaryTextClass}`}
+              className={`${size === 'sm' ? 'text-sm' : 'text-[15px]'} truncate font-bold tracking-tight ${primaryTextClass}`}
               style={{ fontFamily: 'var(--font-display)' }}
             >
               {derivedName}{' '}
               <span className="font-black tracking-[0.06em]">ESAP</span>
             </span>
             <span
-              className={`text-[10px] font-semibold whitespace-nowrap hidden sm:inline ${
+              className={`hidden text-[10px] font-semibold whitespace-nowrap md:inline ${
                 inverted ? 'text-white/80' : 'text-[#808080] dark:text-slate-400'
               }`}
             >

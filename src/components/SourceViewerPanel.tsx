@@ -61,7 +61,7 @@ export function SourceViewerPanel({
   return (
     <aside
       aria-label="Visor de fuente"
-      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-[#D8E0EA] bg-white shadow-xl lg:static lg:w-96 lg:max-w-none lg:shadow-none dark:border-slate-800 dark:bg-[#0F2038]"
+      className="fixed inset-0 z-40 flex w-full flex-col border-l border-[#D8E0EA] bg-white pb-[env(safe-area-inset-bottom)] shadow-xl sm:inset-y-0 sm:left-auto sm:max-w-md lg:static lg:w-96 lg:max-w-none lg:pb-0 lg:shadow-none dark:border-slate-800 dark:bg-[#0F2038]"
     >
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#D8E0EA] px-5 dark:border-slate-800">
         <div className="flex min-w-0 items-center gap-2">

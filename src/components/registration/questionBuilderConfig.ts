@@ -39,4 +39,4 @@ export function buildPreparedQuestion(
 }
 
 export const FORM_INPUT_CLASS =
-  'w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#333333] placeholder:text-slate-400 focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
+  'w-full rounded-md border border-slate-300 bg-white px-3 py-2.5 text-base text-[#333333] placeholder:text-slate-400 focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 sm:py-2 sm:text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';

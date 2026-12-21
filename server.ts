@@ -25,8 +25,10 @@ import {
   chatMessageSchema,
   createWorkspaceSchema,
   normalizePhone,
+  normalizePhoneDigits,
   registrationSchema,
   sanitizeTextInput,
+  userLoginSchema,
 } from './server/validators.ts';
 import {
   chunkExtractedPages,
@@ -215,6 +217,14 @@ async function startServer() {
     message: { error: 'Has enviado muchas consultas seguidas. Espera unos segundos.' },
   });
 
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Demasiados intentos de acceso. Espera unos minutos e intenta de nuevo.' },
+  });
+
   app.use('/api', apiLimiter);
 
   // Health check
@@ -257,8 +267,11 @@ async function startServer() {
     });
   });
 
+  const USER_SESSION_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30;
+  const USER_SESSION_TTL_SEC = 60 * 60 * 24 * 30;
+
   // Registro obligatorio de funcionario (Ley 1581 de 2012)
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', authLimiter, (req, res) => {
     const parsed = registrationSchema.safeParse(req.body);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
@@ -275,13 +288,34 @@ async function startServer() {
       return;
     }
 
+    const normalizedEmail = sanitizeTextInput(parsed.data.email).toLowerCase();
+    const normalizedPhone = normalizePhone(parsed.data.phone);
+    const normalizedDocNum = sanitizeTextInput(parsed.data.documentNumber);
+
+    const existing = store.findUserByDocument(parsed.data.documentType, normalizedDocNum);
+    if (existing) {
+      const savedEmail = (existing.email ?? '').trim().toLowerCase();
+      const savedPhoneDigits = normalizePhoneDigits(existing.phone ?? '');
+      const inputPhoneDigits = normalizePhoneDigits(normalizedPhone);
+      const credentialsMatch =
+        savedEmail === normalizedEmail && savedPhoneDigits === inputPhoneDigits;
+
+      if (!credentialsMatch) {
+        res.status(409).json({
+          error:
+            'Este documento ya se encuentra registrado. Ingresa por la pestaña «Iniciar sesión» con tu correo electrónico, teléfono y número de documento.',
+        });
+        return;
+      }
+    }
+
     const ip = getClientIp(req);
     const { user, reused } = store.upsertUserByDocument({
       fullName: sanitizeTextInput(parsed.data.fullName),
       documentType: parsed.data.documentType,
-      documentNumber: sanitizeTextInput(parsed.data.documentNumber),
-      email: sanitizeTextInput(parsed.data.email).toLowerCase(),
-      phone: normalizePhone(parsed.data.phone),
+      documentNumber: normalizedDocNum,
+      email: normalizedEmail,
+      phone: normalizedPhone,
       entity: sanitizeTextInput(parsed.data.entity),
       position: sanitizeTextInput(parsed.data.position),
       workspaceId: rawWorkspaceId,
@@ -290,14 +324,19 @@ async function startServer() {
       consentVersion: config.consentVersion,
     });
 
-    const conversation = store.createConversation(user.id, 'Nueva conversación');
-    const token = signToken({
-      sub: user.id,
-      kind: 'user',
-      name: user.fullName,
-    });
+    const conversation =
+      (reused ? store.findLatestConversationByUser(user.id) : undefined) ??
+      store.createConversation(user.id, 'Nueva conversación');
+    const token = signToken(
+      {
+        sub: user.id,
+        kind: 'user',
+        name: user.fullName,
+      },
+      USER_SESSION_TTL_SEC,
+    );
 
-    setSessionCookie(res, 'cd_user_session', token, 1000 * 60 * 60 * 12);
+    setSessionCookie(res, 'cd_user_session', token, USER_SESSION_MAX_AGE_MS, req);
     res.status(reused ? 200 : 201).json({
       user,
       reused,
@@ -306,18 +345,64 @@ async function startServer() {
     });
   });
 
+  // Inicio de sesión rápido para usuarios ya registrados (correo + teléfono + número de documento)
+  app.post('/api/auth/login', authLimiter, (req, res) => {
+    const parsed = userLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      res.status(400).json({
+        error: firstIssue?.message ?? 'Verifica tu correo, teléfono y número de documento.',
+        fieldErrors: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+
+    const user = store.findUserByLoginCredentials(
+      parsed.data.email,
+      parsed.data.phone,
+      parsed.data.documentNumber,
+    );
+    if (!user) {
+      res.status(401).json({
+        error:
+          'No encontramos un registro que coincida con ese correo, teléfono y número de documento. Verifica tus datos o regístrate por primera vez.',
+      });
+      return;
+    }
+
+    const conversation =
+      store.findLatestConversationByUser(user.id) ??
+      store.createConversation(user.id, 'Nueva conversación');
+    const token = signToken(
+      {
+        sub: user.id,
+        kind: 'user',
+        name: user.fullName,
+      },
+      USER_SESSION_TTL_SEC,
+    );
+
+    setSessionCookie(res, 'cd_user_session', token, USER_SESSION_MAX_AGE_MS, req);
+    res.json({
+      user,
+      reused: true,
+      conversation,
+      token,
+    });
+  });
+
   app.get('/api/auth/me', requireUser, (req: AuthedRequest, res) => {
     const user = store.findUserById(req.session!.sub);
     if (!user) {
-      clearSessionCookie(res, 'cd_user_session');
+      clearSessionCookie(res, 'cd_user_session', req);
       res.status(401).json({ error: 'Sesión inválida.' });
       return;
     }
     res.json({ user });
   });
 
-  app.post('/api/auth/logout', (_req, res) => {
-    clearSessionCookie(res, 'cd_user_session');
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(res, 'cd_user_session', req);
     res.json({ ok: true });
   });
 
@@ -978,7 +1063,7 @@ async function startServer() {
   // ==========================
   // Panel de administración
   // ==========================
-  app.post('/api/admin/login', (req, res) => {
+  app.post('/api/admin/login', authLimiter, (req, res) => {
     const parsed = adminLoginSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Credenciales inválidas.' });
@@ -1010,7 +1095,7 @@ async function startServer() {
       name: admin.fullName,
     });
 
-    setSessionCookie(res, 'cd_admin_session', token, 1000 * 60 * 60 * 8);
+    setSessionCookie(res, 'cd_admin_session', token, 1000 * 60 * 60 * 8, req);
     res.json({
       admin: {
         id: admin.id,
@@ -1026,7 +1111,7 @@ async function startServer() {
   app.get('/api/admin/me', requireAdmin, (req: AuthedRequest, res) => {
     const admin = store.findAdminById(req.session!.sub);
     if (!admin || !admin.isActive) {
-      clearSessionCookie(res, 'cd_admin_session');
+      clearSessionCookie(res, 'cd_admin_session', req);
       res.status(401).json({ error: 'Sesión administrativa no válida.' });
       return;
     }
@@ -1041,8 +1126,8 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/logout', (_req, res) => {
-    clearSessionCookie(res, 'cd_admin_session');
+  app.post('/api/admin/logout', (req, res) => {
+    clearSessionCookie(res, 'cd_admin_session', req);
     res.json({ ok: true });
   });
 

@@ -272,6 +272,39 @@ class LocalStore {
     return this.data.users.find((u) => u.id === id);
   }
 
+  findUserByDocument(documentType: UserRecord['documentType'], documentNumber: string): UserRecord | undefined {
+    const normalizedNum = documentNumber.trim().toUpperCase();
+    return this.data.users.find(
+      (u) => u.documentType === documentType && u.documentNumber.trim().toUpperCase() === normalizedNum,
+    );
+  }
+
+  findUserByLoginCredentials(
+    email: string,
+    phone: string,
+    documentNumber: string,
+  ): UserRecord | undefined {
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedPhoneDigits = phone.replace(/\D/g, '');
+    const normalizedDoc = documentNumber.trim().toUpperCase();
+    if (!normalizedEmail || !normalizedPhoneDigits || !normalizedDoc) return undefined;
+
+    return this.data.users.find((u) => {
+      const savedEmail = (u.email ?? '').trim().toLowerCase();
+      const savedPhoneDigits = (u.phone ?? '').replace(/\D/g, '');
+      const savedDoc = u.documentNumber.trim().toUpperCase();
+      return (
+        savedEmail === normalizedEmail &&
+        savedPhoneDigits === normalizedPhoneDigits &&
+        savedDoc === normalizedDoc
+      );
+    });
+  }
+
+  findLatestConversationByUser(userId: string): ConversationRecord | undefined {
+    return this.listConversationsByUser(userId)[0];
+  }
+
   listUsers(): UserRecord[] {
     return [...this.data.users].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }

@@ -4,6 +4,7 @@ import { api } from './services/api';
 import { RegistrationView } from './components/RegistrationView';
 import { ChatView } from './components/ChatView';
 import { AdminView } from './components/AdminView';
+import { OfflineIndicator } from './components/ui/OfflineIndicator';
 import type { ConversationItem, UserProfile } from './types';
 
 const queryClient = new QueryClient();
@@ -70,46 +71,41 @@ function AppShell() {
     setView('register');
   };
 
-  if (checkingSession) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-        Cargando aplicación...
-      </div>
-    );
-  }
-
-  if (view === 'admin') {
-    return (
-      <AdminView
-        darkMode={darkMode}
-        onToggleTheme={() => setDarkMode((d) => !d)}
-        onBack={() => setView(user ? 'chat' : 'register')}
-      />
-    );
-  }
-
-  if (view === 'chat' && user) {
-    return (
-      <ChatView
-        user={user}
-        initialConversationId={initialConversationId}
-        initialPrompt={initialPrompt}
-        reusedNotice={reusedNotice}
-        darkMode={darkMode}
-        onToggleTheme={() => setDarkMode((d) => !d)}
-        onLogout={handleLogout}
-        onOpenAdmin={() => setView('admin')}
-      />
-    );
-  }
-
-  return (
+  const content = checkingSession ? (
+    <div className="flex min-h-dvh items-center justify-center bg-[#F5F7FA] text-sm text-slate-500 dark:bg-[#0A1628] dark:text-slate-400">
+      Cargando aplicación...
+    </div>
+  ) : view === 'admin' ? (
+    <AdminView
+      darkMode={darkMode}
+      onToggleTheme={() => setDarkMode((d) => !d)}
+      onBack={() => setView(user ? 'chat' : 'register')}
+    />
+  ) : view === 'chat' && user ? (
+    <ChatView
+      user={user}
+      initialConversationId={initialConversationId}
+      initialPrompt={initialPrompt}
+      reusedNotice={reusedNotice}
+      darkMode={darkMode}
+      onToggleTheme={() => setDarkMode((d) => !d)}
+      onLogout={handleLogout}
+      onOpenAdmin={() => setView('admin')}
+    />
+  ) : (
     <RegistrationView
       darkMode={darkMode}
       onToggleTheme={() => setDarkMode((d) => !d)}
       onSuccess={handleRegistered}
       onOpenAdmin={() => setView('admin')}
     />
+  );
+
+  return (
+    <>
+      {content}
+      <OfflineIndicator />
+    </>
   );
 }
 

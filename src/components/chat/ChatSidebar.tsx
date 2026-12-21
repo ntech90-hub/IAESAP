@@ -62,7 +62,7 @@ export function ChatSidebar({
 
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-40 flex w-80 flex-col border-r border-[#D8E0EA] bg-white transition-transform lg:static lg:translate-x-0 dark:border-slate-800 dark:bg-[#0F2038] ${
+      className={`fixed inset-y-0 left-0 z-40 flex w-[min(20rem,88vw)] flex-col border-r border-[#D8E0EA] bg-white transition-transform lg:static lg:w-80 lg:translate-x-0 dark:border-slate-800 dark:bg-[#0F2038] ${
         open ? 'translate-x-0' : '-translate-x-full'
       }`}
     >
@@ -287,7 +287,7 @@ export function ChatSidebar({
         </div>
       )}
 
-      <div className="border-t border-[#D8E0EA] p-4 text-xs dark:border-slate-800">
+      <div className="border-t border-[#D8E0EA] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs dark:border-slate-800">
         <p className="truncate font-bold text-[#002E6D] dark:text-slate-100">{user.fullName}</p>
         <p className="mt-0.5 truncate text-[#808080] dark:text-slate-400">
           {user.entity} · {user.position}

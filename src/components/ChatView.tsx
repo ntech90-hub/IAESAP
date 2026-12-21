@@ -293,7 +293,7 @@ export function ChatView({
     conversations.find((c) => c.id === activeId)?.title ?? 'Nueva conversación';
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#F5F7FA] text-[#333333] dark:bg-[#0A1628] dark:text-slate-100">
+    <div className="flex h-dvh overflow-hidden bg-[#F5F7FA] text-[#333333] dark:bg-[#0A1628] dark:text-slate-100">
       {(sidebarOpen || viewerTarget) && (
         <div
           className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden"

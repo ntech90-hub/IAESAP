@@ -30,8 +30,9 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
         </li>
         <li>
           <strong>2. Regístrate una sola vez:</strong> ingresa tu nombre, documento, correo
-          electrónico, celular, entidad y cargo. Si vuelves a ingresar con el mismo documento, se
-          reutiliza tu perfil.
+          electrónico, celular, entidad y cargo. En próximas visitas usa la pestaña{' '}
+          <strong>Iniciar sesión</strong> con tu correo, celular y número de documento para
+          retomar tus conversaciones.
         </li>
         <li>
           <strong>3. Adjunta documentos si lo necesitas:</strong> dentro del chat puedes cargar

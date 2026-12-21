@@ -261,7 +261,7 @@ export function AdminView({ darkMode, onToggleTheme, onBack }: AdminViewProps) {
   ];
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F5F7FA] text-[#333333] dark:bg-[#0A1628] dark:text-slate-100">
+    <div className="flex min-h-dvh flex-col bg-[#F5F7FA] text-[#333333] dark:bg-[#0A1628] dark:text-slate-100">
       <div className="h-1 w-full bg-[#0F62AC]" aria-hidden="true" />
       <AdminHeader
         admin={admin}
@@ -271,9 +271,12 @@ export function AdminView({ darkMode, onToggleTheme, onBack }: AdminViewProps) {
         onLogout={() => void handleLogout()}
       />
 
-      <main className="mx-auto w-full flex-1 max-w-6xl space-y-6 px-6 py-8">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#D8E0EA] dark:border-slate-800">
-          <nav className="flex flex-wrap gap-1" aria-label="Secciones de administración">
+      <main className="mx-auto w-full flex-1 max-w-6xl space-y-5 px-4 py-6 sm:space-y-6 sm:px-6 sm:py-8">
+        <div className="flex flex-col gap-3 border-b border-[#D8E0EA] sm:flex-row sm:items-center sm:justify-between sm:gap-4 dark:border-slate-800">
+          <nav
+            className="-mb-px flex gap-1 overflow-x-auto pb-px"
+            aria-label="Secciones de administración"
+          >
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -282,13 +285,13 @@ export function AdminView({ darkMode, onToggleTheme, onBack }: AdminViewProps) {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-semibold whitespace-nowrap transition-colors sm:gap-2 sm:px-4 sm:py-3 sm:text-sm ${
                     active
                       ? 'border-[#0F62AC] text-[#0F62AC] dark:border-[#3C8CDC] dark:text-[#69D4FF]'
                       : 'border-transparent text-slate-600 hover:text-[#002E6D] dark:text-slate-400 dark:hover:text-white'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-4 w-4 shrink-0" />
                   {tab.label}
                 </button>
               );
@@ -299,7 +302,7 @@ export function AdminView({ darkMode, onToggleTheme, onBack }: AdminViewProps) {
             type="button"
             onClick={() => void refreshData()}
             disabled={loadingData}
-            className="mb-2 inline-flex items-center gap-1.5 rounded-md border border-[#D8E0EA] bg-white px-3 py-1.5 text-xs font-semibold text-[#002E6D] hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-[#0F2038] dark:text-slate-200 dark:hover:bg-slate-800"
+            className="mb-2 inline-flex shrink-0 self-end items-center gap-1.5 rounded-md border border-[#D8E0EA] bg-white px-3 py-1.5 text-xs font-semibold text-[#002E6D] hover:bg-slate-50 disabled:opacity-50 sm:self-auto dark:border-slate-700 dark:bg-[#0F2038] dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin' : ''}`} />
             Actualizar

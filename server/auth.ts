@@ -40,7 +40,10 @@ function base64UrlDecode(input: string): string {
   return Buffer.from(input.replace(/-/g, '+').replace(/_/g, '/') + pad, 'base64').toString('utf8');
 }
 
-export function signToken(payload: Omit<SessionPayload, 'exp'>, ttlSeconds = 60 * 60 * 12): string {
+export function signToken(
+  payload: Omit<SessionPayload, 'exp'>,
+  ttlSeconds = 60 * 60 * 24 * 30,
+): string {
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const fullPayload: SessionPayload = {
     ...payload,
@@ -74,32 +77,98 @@ export function verifyToken(token: string): SessionPayload | null {
   }
 }
 
-function extractToken(req: Request, cookieName: string): string | null {
+function extractToken(req: Request, cookieName: string): { token: string | null; fromCookie: boolean } {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
-    return authHeader.slice(7).trim();
+    return { token: authHeader.slice(7).trim(), fromCookie: false };
   }
   const cookieHeader = req.headers.cookie;
-  if (!cookieHeader) return null;
+  if (!cookieHeader) return { token: null, fromCookie: false };
   for (const pair of cookieHeader.split(';')) {
     const [k, ...rest] = pair.trim().split('=');
-    if (k === cookieName) return decodeURIComponent(rest.join('='));
+    if (k === cookieName) return { token: decodeURIComponent(rest.join('=')), fromCookie: true };
   }
-  return null;
+  return { token: null, fromCookie: false };
 }
 
-export function setSessionCookie(res: Response, name: string, token: string, maxAgeMs: number): void {
-  res.cookie(name, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: config.isProd,
-    maxAge: maxAgeMs,
-    path: '/',
-  });
+function isHttpsRequest(req?: Request): boolean {
+  if (config.isProd) return true;
+  if (!req) return false;
+  if (req.secure) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string' && proto.split(',')[0].trim() === 'https') return true;
+  return false;
 }
 
-export function clearSessionCookie(res: Response, name: string): void {
-  res.clearCookie(name, { httpOnly: true, sameSite: 'lax', path: '/' });
+function buildCookieHeader(
+  name: string,
+  value: string,
+  maxAgeMs: number,
+  https: boolean,
+): string {
+  const maxAgeSec = Math.max(0, Math.floor(maxAgeMs / 1000));
+  const parts = [
+    `${name}=${encodeURIComponent(value)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSec}`,
+    'HttpOnly',
+  ];
+  if (https) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+function appendSetCookie(res: Response, cookieValue: string): void {
+  const existing = res.getHeader('Set-Cookie');
+  if (!existing) {
+    res.setHeader('Set-Cookie', [cookieValue]);
+  } else if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, cookieValue]);
+  } else {
+    res.setHeader('Set-Cookie', [String(existing), cookieValue]);
+  }
+}
+
+export function setSessionCookie(
+  res: Response,
+  name: string,
+  token: string,
+  maxAgeMs: number,
+  req?: Request,
+): void {
+  const https = isHttpsRequest(req);
+  appendSetCookie(res, buildCookieHeader(name, token, maxAgeMs, https));
+}
+
+export function clearSessionCookie(res: Response, name: string, req?: Request): void {
+  const https = isHttpsRequest(req);
+  appendSetCookie(res, buildCookieHeader(name, '', 0, https));
+}
+
+function verifyCookieOrigin(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+
+  // Custom header added by SPA API client signals same-origin script invocation.
+  if (req.headers['x-requested-with'] === 'fetch') return true;
+
+  const originHeader = req.headers.origin;
+  if (!originHeader || typeof originHeader !== 'string') return false;
+
+  try {
+    const originHost = new URL(originHeader).host;
+    const forwardedHost = req.headers['x-forwarded-host'];
+    const expectedHost =
+      (typeof forwardedHost === 'string' && forwardedHost.split(',')[0].trim()) ||
+      req.headers.host ||
+      '';
+    return Boolean(expectedHost) && originHost === expectedHost;
+  } catch {
+    return false;
+  }
 }
 
 export interface AuthedRequest extends Request {
@@ -107,10 +176,14 @@ export interface AuthedRequest extends Request {
 }
 
 export function requireUser(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const token = extractToken(req, 'cd_user_session');
+  const { token, fromCookie } = extractToken(req, 'cd_user_session');
+  if (fromCookie && !verifyCookieOrigin(req)) {
+    res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
+    return;
+  }
   const payload = token ? verifyToken(token) : null;
   if (!payload || payload.kind !== 'user') {
-    res.status(401).json({ error: 'Debes registrarte antes de iniciar una consulta.' });
+    res.status(401).json({ error: 'Debes registrarte o iniciar sesión antes de continuar.' });
     return;
   }
   req.session = payload;
@@ -118,7 +191,11 @@ export function requireUser(req: AuthedRequest, res: Response, next: NextFunctio
 }
 
 export function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const token = extractToken(req, 'cd_admin_session');
+  const { token, fromCookie } = extractToken(req, 'cd_admin_session');
+  if (fromCookie && !verifyCookieOrigin(req)) {
+    res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
+    return;
+  }
   const payload = token ? verifyToken(token) : null;
   if (!payload || payload.kind !== 'admin') {
     res.status(401).json({ error: 'Acceso restringido. Inicia sesión como administrador.' });

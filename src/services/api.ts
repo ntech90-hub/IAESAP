@@ -14,17 +14,44 @@ import type {
 } from '../types';
 import type { RegistrationFormValues } from '../schemas/registration';
 
-const USER_TOKEN_KEY = 'cd_user_token';
-const ADMIN_TOKEN_KEY = 'cd_admin_token';
+const LEGACY_USER_TOKEN_KEY = 'cd_user_token';
+const LEGACY_ADMIN_TOKEN_KEY = 'cd_admin_token';
+const HAS_REGISTERED_FLAG_KEY = 'cd_has_registered';
+
+// Tokens live strictly in JS memory; persistence across reloads uses HttpOnly session cookies.
+let inMemoryUserToken: string | null = null;
+let inMemoryAdminToken: string | null = null;
+
+function clearLegacyTokenStorage() {
+  try {
+    localStorage.removeItem(LEGACY_USER_TOKEN_KEY);
+    localStorage.removeItem(LEGACY_ADMIN_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+clearLegacyTokenStorage();
+
+function markUserRegistered() {
+  try {
+    localStorage.setItem(HAS_REGISTERED_FLAG_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function getAuthHeaders(kind: 'user' | 'admin' | 'none' = 'none'): HeadersInit {
   const token =
     kind === 'user'
-      ? localStorage.getItem(USER_TOKEN_KEY)
+      ? inMemoryUserToken
       : kind === 'admin'
-        ? localStorage.getItem(ADMIN_TOKEN_KEY)
+        ? inMemoryAdminToken
         : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  return {
+    'X-Requested-With': 'fetch',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
 }
 
 async function requestJson<T>(
@@ -59,6 +86,14 @@ async function requestJson<T>(
 }
 
 export const api = {
+  hasSavedRegistration: (): boolean => {
+    try {
+      return localStorage.getItem(HAS_REGISTERED_FLAG_KEY) === '1';
+    } catch {
+      return false;
+    }
+  },
+
   getEntities: (q: string) =>
     requestJson<{ entities: string[] }>(`/api/entities?q=${encodeURIComponent(q)}`),
 
@@ -75,7 +110,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(values),
     });
-    localStorage.setItem(USER_TOKEN_KEY, data.token);
+    inMemoryUserToken = data.token;
+    markUserRegistered();
+    return data;
+  },
+
+  loginUser: async (values: { email: string; phone: string; documentNumber: string }) => {
+    const data = await requestJson<{
+      user: UserProfile;
+      reused: boolean;
+      conversation: ConversationItem;
+      token: string;
+    }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(values),
+    });
+    inMemoryUserToken = data.token;
+    markUserRegistered();
     return data;
   },
 
@@ -83,7 +134,8 @@ export const api = {
 
   logoutUser: async () => {
     await requestJson('/api/auth/logout', { method: 'POST' }, 'user').catch(() => {});
-    localStorage.removeItem(USER_TOKEN_KEY);
+    inMemoryUserToken = null;
+    clearLegacyTokenStorage();
   },
 
   getReadyDocuments: (conversationId?: string) => {
@@ -232,7 +284,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
-    localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+    inMemoryAdminToken = data.token;
     return data;
   },
 
@@ -240,7 +292,8 @@ export const api = {
 
   adminLogout: async () => {
     await requestJson('/api/admin/logout', { method: 'POST' }, 'admin').catch(() => {});
-    localStorage.removeItem(ADMIN_TOKEN_KEY);
+    inMemoryAdminToken = null;
+    clearLegacyTokenStorage();
   },
 
   getAdminDocuments: () =>

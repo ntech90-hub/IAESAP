@@ -103,6 +103,31 @@ export const registrationSchema = z
     }
   });
 
+export function normalizePhoneDigits(raw: string): string {
+  return raw.replace(/\D/g, '');
+}
+
+export const userLoginSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email('Ingresa un correo electrónico válido.')
+    .max(160, 'El correo electrónico es demasiado largo.'),
+  phone: z
+    .string()
+    .trim()
+    .min(10, 'Ingresa tu número de celular registrado.')
+    .max(20, 'El número de celular es demasiado largo.')
+    .refine(isValidMobilePhone, 'Ingresa un número de celular válido (mínimo 10 dígitos).'),
+  documentNumber: z
+    .string()
+    .trim()
+    .min(5, 'Ingresa tu número de documento registrado.')
+    .max(20, 'Número de documento demasiado largo.')
+    .regex(/^[A-Za-z0-9-]+$/, 'Usa únicamente letras, números o guion sin espacios ni puntos.'),
+});
+
 export const adminLoginSchema = z.object({
   email: z.string().trim().email('Ingresa un correo electrónico válido.'),
   password: z.string().min(6, 'Ingresa tu contraseña.'),

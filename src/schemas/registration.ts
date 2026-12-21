@@ -82,3 +82,28 @@ export const registrationFormSchema = z
   });
 
 export type RegistrationFormValues = z.infer<typeof registrationFormSchema>;
+
+export const loginFormSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email('Ingresa un correo electrónico válido.')
+    .max(160, 'El correo no puede superar 160 caracteres.'),
+  phone: z
+    .string()
+    .trim()
+    .min(10, 'Ingresa tu número de celular registrado.')
+    .max(20, 'El número de celular es demasiado largo.')
+    .refine(isValidMobilePhone, 'Ingresa un número de celular válido (mínimo 10 dígitos).'),
+  documentNumber: z
+    .string()
+    .trim()
+    .min(5, 'Ingresa tu número de documento registrado.')
+    .max(20, 'Número de documento demasiado largo.')
+    .regex(/^[A-Za-z0-9-]+$/, 'Usa únicamente letras, números o guion sin espacios ni puntos.'),
+  preparedQuestion: z.string().trim().max(2000).optional(),
+});
+
+export type LoginFormValues = z.infer<typeof loginFormSchema>;
+

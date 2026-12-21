@@ -97,11 +97,11 @@ export function AddSourceModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-source-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-xs sm:p-4"
     >
-      <div className="w-full max-w-xl overflow-hidden rounded-lg border border-[#D8E0EA] bg-white text-[#333333] shadow-lg dark:border-slate-700 dark:bg-[#0F2038] dark:text-slate-100">
-        <div className="flex items-center justify-between border-b border-[#D8E0EA] px-6 py-4 dark:border-slate-800">
-          <div>
+      <div className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-[#D8E0EA] bg-white text-[#333333] shadow-lg dark:border-slate-700 dark:bg-[#0F2038] dark:text-slate-100">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#D8E0EA] px-4 py-3.5 sm:px-6 sm:py-4 dark:border-slate-800">
+          <div className="min-w-0">
             <h2 id="add-source-title" className="text-base font-bold text-[#002E6D] dark:text-white">
               Adjuntar fuente temporal al chat
             </h2>
@@ -113,21 +113,21 @@ export function AddSourceModal({
             type="button"
             onClick={resetAndClose}
             aria-label="Cerrar"
-            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#333333] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            className="shrink-0 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#333333] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="border-b border-[#D8E0EA] px-6 pt-3 dark:border-slate-800">
-          <div className="flex gap-6">
+        <div className="shrink-0 border-b border-[#D8E0EA] px-4 pt-2.5 sm:px-6 sm:pt-3 dark:border-slate-800">
+          <div className="flex gap-4 overflow-x-auto sm:gap-6">
             <button
               type="button"
               onClick={() => {
                 setTab('file');
                 setErrorMsg(null);
               }}
-              className={`inline-flex items-center gap-2 border-b-2 pb-2.5 text-sm font-semibold transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-2 border-b-2 pb-2.5 text-xs font-semibold transition-colors sm:text-sm ${
                 tab === 'file'
                   ? 'border-[#0F62AC] text-[#0F62AC] dark:border-[#3C8CDC] dark:text-[#69D4FF]'
                   : 'border-transparent text-[#808080] hover:text-[#333333] dark:text-slate-400 dark:hover:text-slate-200'
@@ -142,7 +142,7 @@ export function AddSourceModal({
                 setTab('reference');
                 setErrorMsg(null);
               }}
-              className={`inline-flex items-center gap-2 border-b-2 pb-2.5 text-sm font-semibold transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-2 border-b-2 pb-2.5 text-xs font-semibold transition-colors sm:text-sm ${
                 tab === 'reference'
                   ? 'border-[#0F62AC] text-[#0F62AC] dark:border-[#3C8CDC] dark:text-[#69D4FF]'
                   : 'border-transparent text-[#808080] hover:text-[#333333] dark:text-slate-400 dark:hover:text-slate-200'
@@ -155,11 +155,11 @@ export function AddSourceModal({
         </div>
 
         {tab === 'file' ? (
-          <form onSubmit={handleFileSubmit} className="space-y-4 px-6 py-5">
+          <form onSubmit={handleFileSubmit} className="space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
             <div>
               <label
                 htmlFor="source-file-input"
-                className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-[#0F62AC]/45 bg-[#F5F7FA] px-4 py-6 text-center transition-colors hover:border-[#0F62AC] hover:bg-[#0F62AC]/5 dark:border-slate-600 dark:bg-slate-900/50 dark:hover:border-[#3C8CDC]"
+                className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-[#0F62AC]/45 bg-[#F5F7FA] px-4 py-5 text-center transition-colors hover:border-[#0F62AC] hover:bg-[#0F62AC]/5 sm:py-6 dark:border-slate-600 dark:bg-slate-900/50 dark:hover:border-[#3C8CDC]"
               >
                 <FileText className="mb-2 h-7 w-7 text-[#0F62AC] dark:text-[#69D4FF]" />
                 <span className="text-sm font-semibold text-[#002E6D] dark:text-white">
@@ -238,7 +238,7 @@ export function AddSourceModal({
             </div>
           </form>
         ) : (
-          <form onSubmit={handleReferenceSubmit} className="space-y-4 px-6 py-5">
+          <form onSubmit={handleReferenceSubmit} className="space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
             <div>
               <label htmlFor="ref-title" className="mb-1 block text-xs font-semibold">
                 Título de la referencia
@@ -250,7 +250,7 @@ export function AddSourceModal({
                 value={docName}
                 onChange={(e) => setDocName(e.target.value)}
                 placeholder="Ej. Artículo 209 de la Constitución Política"
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#333333] focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-[#333333] focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -264,7 +264,7 @@ export function AddSourceModal({
                 value={citationRef}
                 onChange={(e) => setCitationRef(e.target.value)}
                 placeholder="Ej. Asamblea Nacional Constituyente. (1991). Constitución Política de Colombia, art. 209."
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-[#333333] focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-[#333333] focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -279,7 +279,7 @@ export function AddSourceModal({
                 value={refContent}
                 onChange={(e) => setRefContent(e.target.value)}
                 placeholder="Pega aquí el contenido textual, apuntes, artículo o resumen de la referencia bibliográfica que la IA debe consultar..."
-                className="w-full resize-y rounded-md border border-slate-300 bg-white px-3 py-2 text-sm leading-relaxed text-[#333333] focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="w-full resize-y rounded-md border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm leading-relaxed text-[#333333] focus:border-[#0F62AC] focus:outline-none focus:ring-2 focus:ring-[#0F62AC]/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
