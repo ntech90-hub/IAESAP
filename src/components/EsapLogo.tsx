@@ -68,7 +68,7 @@ export function EsapLogo({
       {showVigilada && (
         <div className="flex items-center gap-1.5 shrink-0" aria-label="Vigilada MinEducación">
           <span
-            className={`text-[7.5px] leading-none tracking-[0.04em] whitespace-nowrap [writing-mode:vertical-rl] rotate-180 ${vigiladaTextClass}`}
+            className={`text-[6.5px] leading-none tracking-[0.04em] whitespace-nowrap [writing-mode:vertical-rl] rotate-180 ${vigiladaTextClass}`}
             style={{ fontFamily: 'var(--font-vigilada)' }}
           >
             Vigilada MinEducación
