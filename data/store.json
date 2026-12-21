@@ -7,9 +7,9 @@
       "passwordHash": "scrypt:a3fb78f00c85712227e493a2b9b84fbc:95e6f653e9bad521384802a8f1d29b96c5cad2c123528f9d7ca65e309ca2e21ac8b6f6d9b5fc80353570501f0c0b22100206353c564d3a78bfeb298da1a6a7e7",
       "role": "superadmin",
       "isActive": true,
-      "lastLoginAt": "2026-12-21T14:17:52.544Z",
+      "lastLoginAt": "2026-12-21T20:58:19.194Z",
       "createdAt": "2026-12-15T19:23:03.866Z",
-      "updatedAt": "2026-12-21T14:17:52.544Z"
+      "updatedAt": "2026-12-21T20:58:19.194Z"
     }
   ],
   "users": [
@@ -1476,7 +1476,9 @@
       "uploadedBy": "7cc1c958-0671-45f3-8000-9ad2a5287303",
       "indexedAt": "2026-12-21T15:08:33.841Z",
       "createdAt": "2026-12-21T15:08:32.627Z",
-      "updatedAt": "2026-12-21T15:08:33.841Z"
+      "updatedAt": "2026-12-21T15:08:33.841Z",
+      "workspaceIds": [],
+      "workspaceId": null
     },
     {
       "id": "6f1de01d-e7e2-4f73-98dc-4a9da2fa3dfb",
@@ -1496,7 +1498,9 @@
       "uploadedBy": "7cc1c958-0671-45f3-8000-9ad2a5287303",
       "indexedAt": "2026-12-21T15:10:09.926Z",
       "createdAt": "2026-12-21T15:10:09.173Z",
-      "updatedAt": "2026-12-21T15:10:09.926Z"
+      "updatedAt": "2026-12-21T15:10:09.926Z",
+      "workspaceIds": [],
+      "workspaceId": null
     }
   ],
   "chunks": [
@@ -222538,6 +222542,17 @@
         "synced": 2,
         "failed": 0
       },
+      "ipAddress": "127.0.0.1"
+    },
+    {
+      "id": "b6b3fd10-9a04-4114-8dbf-3df010297d84",
+      "createdAt": "2026-12-21T20:58:19.214Z",
+      "adminId": "26704678-fc57-4c51-9f31-b650cb54ee49",
+      "adminEmail": "jhonatan.moreno@esap.edu.co",
+      "action": "ADMIN_LOGIN",
+      "targetType": "admin",
+      "targetId": "26704678-fc57-4c51-9f31-b650cb54ee49",
+      "metadata": {},
       "ipAddress": "127.0.0.1"
     }
   ],
