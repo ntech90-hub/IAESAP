@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { config } from './config.ts';
-import { buildSystemPrompt } from './rag.ts';
+import { buildSystemPrompt, type PromptContextItem } from './rag.ts';
 import { anythingLLMRoot, type AnythingLLMAttachment } from './anythingllm.ts';
 import type { MessageRecord, SourceCitation } from './types.ts';
 
@@ -51,18 +51,44 @@ class ConcurrencyQueue {
 
 const generationQueue = new ConcurrencyQueue(config.ollama.numParallel);
 
-function formatContextBlock(sources: SourceCitation[]): string {
-  if (sources.length === 0) {
-    return '<CONTEXTO_DOCUMENTAL_LOCAL>\n(No se seleccionaron fragmentos locales adicionales.)\n</CONTEXTO_DOCUMENTAL_LOCAL>';
+function formatContextBlock(
+  sources: SourceCitation[],
+  contextItems?: PromptContextItem[],
+  mode: 'full' | 'targeted' = 'targeted',
+): string {
+  const entries =
+    contextItems && contextItems.length > 0
+      ? contextItems.map((c) => ({
+          documentName: c.documentName,
+          page: c.page,
+          section: c.section,
+          citationReference: c.citationReference,
+          text: c.content,
+        }))
+      : sources.map((s) => ({
+          documentName: s.documentName,
+          page: s.page,
+          section: s.section,
+          citationReference: s.citationReference ?? null,
+          text: s.excerpt,
+        }));
+
+  if (entries.length === 0) {
+    return '<CONTEXTO_DOCUMENTAL_LOCAL>\n(No se enviaron fragmentos locales adicionales; utiliza los documentos adheridos y fijados en el workspace de AnythingLLM.)\n</CONTEXTO_DOCUMENTAL_LOCAL>';
   }
-  const items = sources.map((s, idx) => {
+
+  const headerNote =
+    mode === 'full'
+      ? '<!-- Contenido completo y ordenado de los documentos seleccionados para análisis integral -->\n'
+      : '';
+  const items = entries.map((s, idx) => {
     const loc = [s.page ? `pág. ${s.page}` : null, s.section ? `sección: ${s.section}` : null]
       .filter(Boolean)
       .join(', ');
     const refLine = s.citationReference ? `\nReferencia bibliográfica: ${s.citationReference}` : '';
-    return `[${idx + 1}] Documento: ${s.documentName}${loc ? ` (${loc})` : ''}${refLine}\n${s.excerpt}`;
+    return `[${idx + 1}] Documento: ${s.documentName}${loc ? ` (${loc})` : ''}${refLine}\n${s.text}`;
   });
-  return `<CONTEXTO_DOCUMENTAL_LOCAL>\n${items.join('\n\n')}\n</CONTEXTO_DOCUMENTAL_LOCAL>`;
+  return `<CONTEXTO_DOCUMENTAL_LOCAL>\n${headerNote}${items.join('\n\n')}\n</CONTEXTO_DOCUMENTAL_LOCAL>`;
 }
 
 export interface StreamCallbacks {
@@ -167,13 +193,25 @@ export async function streamRagAnswer(params: {
   question: string;
   history: MessageRecord[];
   sources: SourceCitation[];
+  contextItems?: PromptContextItem[];
+  contextMode?: 'full' | 'targeted';
   workspaceSlug?: string;
   sessionId?: string;
   attachments?: AnythingLLMAttachment[];
   signal: AbortSignal;
   callbacks: StreamCallbacks;
 }): Promise<void> {
-  const { question, sources, workspaceSlug, sessionId, attachments, signal, callbacks } = params;
+  const {
+    question,
+    sources,
+    contextItems,
+    contextMode = 'targeted',
+    workspaceSlug,
+    sessionId,
+    attachments,
+    signal,
+    callbacks,
+  } = params;
 
   const release = await generationQueue.acquire((pos) => {
     callbacks.onStatus(`Tu consulta está en turno ${pos} de atención. Espera un momento...`);
@@ -183,11 +221,11 @@ export async function streamRagAnswer(params: {
     if (signal.aborted) return;
 
     const systemPrompt = buildSystemPrompt();
-    const contextBlock = formatContextBlock(sources);
+    const contextBlock = formatContextBlock(sources, contextItems, contextMode);
+    const hasLocalContext = (contextItems?.length ?? 0) > 0 || sources.length > 0;
     const userPrompt = `${contextBlock}\n\n<PREGUNTA_USUARIO>\n${question}\n</PREGUNTA_USUARIO>`;
 
     // 1. Modo principal de producción: AnythingLLM /api/v1/workspace/{slug}/stream-chat
-    //    Soporta archivos adjuntos TEMPORALES (attachments) sin contaminar el workspace permanente.
     if (config.anythingLLM.baseUrl && config.anythingLLM.apiKey) {
       const slug = (workspaceSlug || config.anythingLLM.chatModel || '').trim();
       if (!slug || slug === 'default') {
@@ -199,14 +237,19 @@ export async function streamRagAnswer(params: {
 
       callbacks.onStatus(
         attachments && attachments.length > 0
-          ? `Analizando el workspace y ${attachments.length} archivo(s) temporal(es)...`
-          : 'Consultando el workspace de AnythingLLM...',
+          ? `Analizando el workspace y ${attachments.length} archivo(s) adjunto(s)...`
+          : contextMode === 'full'
+            ? 'Analizando el contenido completo de los documentos...'
+            : 'Consultando el workspace de AnythingLLM...',
       );
 
-      const messageText =
-        sources.length > 0
-          ? `${question}\n\n${contextBlock}`
-          : question;
+      const messageText = hasLocalContext
+        ? `${question}\n\n${
+            contextMode === 'full'
+              ? 'Instrucción: Analiza la totalidad de los documentos del workspace y todos los fragmentos completos incluidos a continuación antes de responder.\n\n'
+              : ''
+          }${contextBlock}`
+        : question;
 
       const endpoint = `${anythingLLMRoot()}/api/v1/workspace/${encodeURIComponent(slug)}/stream-chat`;
       const payload: Record<string, unknown> = {

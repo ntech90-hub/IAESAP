@@ -107,6 +107,8 @@ export interface DocumentRecord {
   uploadedByName?: string;
   indexedAt: string | null;
   anythingLLMDocPath?: string | null;
+  anythingLLMWorkspaceSlug?: string | null;
+  anythingLLMPinned?: boolean;
   anythingLLMSyncedAt?: string | null;
   anythingLLMSyncError?: string | null;
   workspaceId?: string | null;

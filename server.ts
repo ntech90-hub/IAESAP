@@ -31,16 +31,18 @@ import {
   chunkExtractedPages,
   embedTextsWithAnythingLLM,
   extractTextFromBuffer,
-  retrieveRelevantChunks,
+  getDocumentContextForPrompt,
 } from './server/rag.ts';
 import { streamRagAnswer } from './server/ollama.ts';
 import {
   buildTemporaryAttachments,
   createAnythingLLMWorkspace,
   getAcceptedFileTypes,
+  isSyntheticTxtDocPath,
   removeAnythingLLMDocuments,
   removeDocumentFromWorkspace,
   syncDocumentsToAnythingLLM,
+  syncTemporaryDocumentToWorkspace,
 } from './server/anythingllm.ts';
 import {
   ALLOWED_PERMANENT_EXTENSIONS,
@@ -51,6 +53,7 @@ import {
   isAllowedPermanentExtension,
   isAllowedTemporaryExtension,
   isImageExtension,
+  readStoredFile,
   resolveMimeType,
   sanitizeOriginalFilename,
   saveUploadedFile,
@@ -89,6 +92,8 @@ function sanitizeDocForUser(doc: DocumentRecord) {
       id && ids.indexOf(id) === index
     ) ?? (doc.workspaceId ? [doc.workspaceId] : []),
     anythingLLMSyncError: doc.anythingLLMSyncError ?? null,
+    workspaceSynced: Boolean(doc.anythingLLMDocPath && !doc.anythingLLMSyncError),
+    workspacePinned: Boolean(doc.anythingLLMPinned),
   };
 }
 
@@ -605,10 +610,19 @@ async function startServer() {
         indexedAt: new Date().toISOString(),
       });
 
-      // IMPORTANTE: Las fuentes del chat son TEMPORALES; NO se indexan permanentemente en AnythingLLM.
+      // Adherir también el archivo TEMPORAL en su formato ORIGINAL al workspace de AnythingLLM
+      // y fijarlo (update-pin) para análisis completo. Se elimina del workspace al borrar la fuente o el chat.
+      const user = store.findUserById(req.session!.sub);
+      const assignedWorkspace = user?.workspaceId ? store.findWorkspaceById(user.workspaceId) : undefined;
+      const targetWorkspaceSlug = assignedWorkspace?.slug ?? config.anythingLLM.chatModel;
+      const sync =
+        config.anythingLLM.baseUrl && config.anythingLLM.apiKey
+          ? await syncTemporaryDocumentToWorkspace(updated!, targetWorkspaceSlug)
+          : { total: 0, synced: 0, failed: 0, errors: [] };
+
       res.status(201).json({
-        document: sanitizeDocForUser(updated!),
-        sync: { total: 0, synced: 0, failed: 0, errors: [] },
+        document: sanitizeDocForUser(store.findDocumentById(doc.id)!),
+        sync,
       });
     } catch (err) {
       console.error('[sources/upload] Error procesando fuente temporal:', err);
@@ -693,9 +707,17 @@ async function startServer() {
         indexedAt: new Date().toISOString(),
       });
 
+      const user = store.findUserById(req.session!.sub);
+      const assignedWorkspace = user?.workspaceId ? store.findWorkspaceById(user.workspaceId) : undefined;
+      const targetWorkspaceSlug = assignedWorkspace?.slug ?? config.anythingLLM.chatModel;
+      const sync =
+        config.anythingLLM.baseUrl && config.anythingLLM.apiKey
+          ? await syncTemporaryDocumentToWorkspace(updated!, targetWorkspaceSlug)
+          : { total: 0, synced: 0, failed: 0, errors: [] };
+
       res.status(201).json({
-        document: sanitizeDocForUser(updated!),
-        sync: { total: 0, synced: 0, failed: 0, errors: [] },
+        document: sanitizeDocForUser(store.findDocumentById(doc.id)!),
+        sync,
       });
     } catch (err) {
       console.error('[sources/reference] Error guardando referencia temporal:', err);
@@ -704,8 +726,8 @@ async function startServer() {
     }
   });
 
-  // Eliminar una fuente temporal agregada por el usuario actual
-  app.delete('/api/sources/:id', requireUser, (req: AuthedRequest, res) => {
+  // Eliminar una fuente temporal agregada por el usuario actual (incluyendo su copia temporal en AnythingLLM)
+  app.delete('/api/sources/:id', requireUser, async (req: AuthedRequest, res) => {
     const doc = store.findDocumentById(req.params.id);
     if (!doc) {
       res.status(404).json({ error: 'Fuente no encontrada.' });
@@ -723,6 +745,12 @@ async function startServer() {
     }
     const removed = store.deleteDocument(doc.id);
     deleteStoredFile(removed?.storagePath);
+
+    if (doc.anythingLLMDocPath) {
+      const slug = doc.anythingLLMWorkspaceSlug || config.anythingLLM.chatModel;
+      await removeDocumentFromWorkspace(slug, doc.anythingLLMDocPath, Boolean(doc.anythingLLMPinned));
+      await removeAnythingLLMDocuments([doc.anythingLLMDocPath]);
+    }
     res.json({ ok: true });
   });
 
@@ -748,7 +776,7 @@ async function startServer() {
     res.json({ conversation: convo, messages });
   });
 
-  app.delete('/api/conversations/:id', requireUser, (req: AuthedRequest, res) => {
+  app.delete('/api/conversations/:id', requireUser, async (req: AuthedRequest, res) => {
     const result = store.deleteConversation(req.params.id, req.session!.sub);
     if (!result.deleted) {
       res.status(404).json({ error: 'Conversación no encontrada.' });
@@ -756,6 +784,15 @@ async function startServer() {
     }
     for (const filePath of result.tempStoragePaths) {
       deleteStoredFile(filePath);
+    }
+    const pathsToRemove: string[] = [];
+    for (const remote of result.tempAnythingLLMDocs) {
+      const slug = remote.workspaceSlug || config.anythingLLM.chatModel;
+      await removeDocumentFromWorkspace(slug, remote.docPath, remote.pinned);
+      pathsToRemove.push(remote.docPath);
+    }
+    if (pathsToRemove.length > 0) {
+      await removeAnythingLLMDocuments(pathsToRemove);
     }
     res.json({ ok: true });
   });
@@ -860,19 +897,39 @@ async function startServer() {
     });
 
     try {
-      const localSources = await retrieveRelevantChunks(question, 6, effectiveDocIds);
+      // Si hay documentos temporales seleccionados que aún no estaban adheridos al workspace de AnythingLLM
+      // (p. ej. subidos antes de esta mejora o tras un fallo temporal), adherirlos en su formato original ahora.
+      const unsyncedTempDocs: DocumentRecord[] = [];
+      if (hasWorkspaceSources && selectedTempDocs.length > 0) {
+        for (const tempDoc of selectedTempDocs) {
+          if (!tempDoc.anythingLLMDocPath || tempDoc.anythingLLMWorkspaceSlug !== targetWorkspaceSlug) {
+            const syncRes = await syncTemporaryDocumentToWorkspace(tempDoc, targetWorkspaceSlug);
+            if (syncRes.failed > 0) {
+              unsyncedTempDocs.push(tempDoc);
+            }
+          }
+        }
+      }
+
+      const contextResult = await getDocumentContextForPrompt(question, effectiveDocIds, {
+        topK: 14,
+      });
+      const localSources = contextResult.citations;
       let combinedSources: SourceCitation[] = [...localSources];
       sendEvent('sources', { sources: combinedSources });
 
+      // Enviar adjuntos base64 solo como respaldo para temporales que no pudieron adherirse al workspace
       const { attachments } =
-        hasWorkspaceSources && selectedTempDocs.length > 0
-          ? buildTemporaryAttachments(selectedTempDocs)
+        hasWorkspaceSources && unsyncedTempDocs.length > 0
+          ? buildTemporaryAttachments(unsyncedTempDocs)
           : { attachments: [] };
 
       await streamRagAnswer({
         question,
         history,
         sources: localSources,
+        contextItems: contextResult.contextItems,
+        contextMode: contextResult.mode,
         workspaceSlug: targetWorkspaceSlug,
         sessionId: convo.id,
         attachments,
@@ -1101,13 +1158,27 @@ async function startServer() {
         ...(existing.workspaceIds ?? (existing.workspaceId ? [existing.workspaceId] : [])),
         ...workspaceIds,
       ]));
-      store.updateDocument(existing.id, {
+      const needsBinaryRestore =
+        !readStoredFile(existing.storagePath) ||
+        isSyntheticTxtDocPath(existing.anythingLLMDocPath, existing.id);
+      const nextMimeType = resolveMimeType(safeFilename, file.mimetype);
+      const nextSourceKind = detectSourceKind(safeFilename);
+      const nextStoragePath = needsBinaryRestore
+        ? saveUploadedFile(file.buffer, safeFilename, 'permanent')
+        : existing.storagePath;
+
+      const updatedExisting = store.updateDocument(existing.id, {
+        originalFilename: safeFilename,
+        mimeType: nextMimeType,
+        sourceKind: nextSourceKind,
+        storagePath: nextStoragePath,
         workspaceIds: assignments,
         workspaceId: assignments[0] ?? null,
-      });
+      })!;
+
       const syncResults = await Promise.all(
         (targetWorkspaces.length > 0 ? targetWorkspaces : [{ slug: config.anythingLLM.chatModel }]).map(
-          (workspace) => syncDocumentsToAnythingLLM([existing], workspace.slug),
+          (workspace) => syncDocumentsToAnythingLLM([updatedExisting], workspace.slug),
         ),
       );
       const sync = {
@@ -1384,15 +1455,27 @@ async function startServer() {
     const removed = store.deleteDocument(doc.id);
     deleteStoredFile(removed?.storagePath);
 
-    if ((doc.scope ?? 'permanent') === 'permanent' && doc.anythingLLMDocPath) {
+    if (doc.anythingLLMDocPath) {
       const workspaceIds = doc.workspaceIds?.length
         ? doc.workspaceIds
         : (doc.workspaceId ? [doc.workspaceId] : []);
-      for (const workspaceId of workspaceIds) {
-        const workspace = store.findWorkspaceById(workspaceId);
-        if (workspace) {
-          await removeDocumentFromWorkspace(workspace.slug, doc.anythingLLMDocPath);
+      if (workspaceIds.length > 0) {
+        for (const workspaceId of workspaceIds) {
+          const workspace = store.findWorkspaceById(workspaceId);
+          if (workspace) {
+            await removeDocumentFromWorkspace(
+              workspace.slug,
+              doc.anythingLLMDocPath,
+              Boolean(doc.anythingLLMPinned),
+            );
+          }
         }
+      } else if (doc.anythingLLMWorkspaceSlug || config.anythingLLM.chatModel) {
+        await removeDocumentFromWorkspace(
+          doc.anythingLLMWorkspaceSlug || config.anythingLLM.chatModel,
+          doc.anythingLLMDocPath,
+          Boolean(doc.anythingLLMPinned),
+        );
       }
       await removeAnythingLLMDocuments([doc.anythingLLMDocPath]);
     }

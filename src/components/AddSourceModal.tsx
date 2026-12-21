@@ -106,7 +106,7 @@ export function AddSourceModal({
               Adjuntar fuente temporal al chat
             </h2>
             <p className="mt-0.5 text-xs text-[#808080] dark:text-slate-400">
-              Alimentación temporal: se usa solo en esta conversación y no se guarda de forma permanente en el workspace.
+              Se adhiere al workspace en su formato original para análisis completo y se retira al eliminar la fuente o la conversación.
             </p>
           </div>
           <button
@@ -168,7 +168,7 @@ export function AddSourceModal({
                     : 'Selecciona PDF, Word, Excel, PowerPoint, texto o imagen'}
                 </span>
                 <span className="mt-1 text-xs text-[#808080] dark:text-slate-400">
-                  Máx. 20 MB · Uso temporal en este chat (enviado como adjunto a AnythingLLM)
+                  Máx. 20 MB · Conserva su formato original (sin convertir a TXT) para análisis completo en AnythingLLM
                 </span>
                 <input
                   id="source-file-input"

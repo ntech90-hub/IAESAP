@@ -88,6 +88,8 @@ export interface ReadyDocument {
   indexedAt: string | null;
   uploadedBy?: string;
   anythingLLMSyncError?: string | null;
+  workspaceSynced?: boolean;
+  workspacePinned?: boolean;
 }
 
 export interface AnythingLLMSyncResult {
@@ -121,6 +123,8 @@ export interface AdminDocument {
   uploadedByName?: string;
   indexedAt: string | null;
   anythingLLMDocPath?: string | null;
+  anythingLLMWorkspaceSlug?: string | null;
+  anythingLLMPinned?: boolean;
   anythingLLMSyncedAt?: string | null;
   anythingLLMSyncError?: string | null;
   workspaceId?: string | null;

@@ -641,13 +641,33 @@ export function AdminView({ darkMode, onToggleTheme, onBack }: AdminViewProps) {
                                     : 'Sin asignar')}
                           </td>
                           <td className="px-4 py-3 text-xs">
-                            {isTemp ? (
-                              <span className="text-slate-500 dark:text-slate-400">
-                                Adjunto temporal
+                            {doc.anythingLLMDocPath?.includes(`consulta-documental-${doc.id}.txt`) ? (
+                              <span
+                                title="Este registro antiguo quedó como TXT en AnythingLLM. Vuelve a subir el archivo original para reemplazarlo por completo."
+                                className="font-semibold text-amber-700 dark:text-amber-400"
+                              >
+                                TXT antiguo · Resubir original
                               </span>
-                            ) : doc.anythingLLMSyncedAt ? (
+                            ) : isTemp ? (
+                              doc.anythingLLMDocPath && !doc.anythingLLMSyncError ? (
+                                <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                  En workspace (temporal{doc.anythingLLMPinned ? ' · fijado' : ''})
+                                </span>
+                              ) : doc.anythingLLMSyncError ? (
+                                <span
+                                  title={doc.anythingLLMSyncError}
+                                  className="font-semibold text-amber-700 dark:text-amber-400"
+                                >
+                                  Pendiente de adherir
+                                </span>
+                              ) : (
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  Se adherirá al consultar
+                                </span>
+                              )
+                            ) : doc.anythingLLMSyncedAt && !doc.anythingLLMSyncError ? (
                               <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                Sincronizado
+                                Sincronizado{doc.anythingLLMPinned ? ' · fijado' : ''}
                               </span>
                             ) : doc.anythingLLMSyncError ? (
                               <span

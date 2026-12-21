@@ -122,7 +122,20 @@ export function detectSourceKind(filename: string): DocumentSourceKind {
 
 export function supportsLocalTextExtraction(filename: string): boolean {
   const ext = getNormalizedExtension(filename);
-  return new Set(['.pdf', '.docx', '.md', '.txt', '.csv', '.html', '.htm', '.json', '.xml']).has(ext);
+  return new Set([
+    '.pdf',
+    '.docx',
+    '.xlsx',
+    '.xls',
+    '.ods',
+    '.md',
+    '.txt',
+    '.csv',
+    '.html',
+    '.htm',
+    '.json',
+    '.xml',
+  ]).has(ext);
 }
 
 function ensureUploadDir(scope: 'permanent' | 'temporary'): string {
@@ -134,7 +147,8 @@ function ensureUploadDir(scope: 'permanent' | 'temporary'): string {
 }
 
 function resolveSafePath(relativePath: string): string | null {
-  const resolved = path.resolve(UPLOAD_ROOT, relativePath);
+  const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const resolved = path.resolve(UPLOAD_ROOT, normalized);
   if (!resolved.startsWith(UPLOAD_ROOT + path.sep)) {
     return null;
   }
@@ -163,7 +177,7 @@ export function saveUploadedFile(
   const fileName = `${crypto.randomUUID()}${safeExt}`;
   const fullPath = path.join(dir, fileName);
   fs.writeFileSync(fullPath, buffer);
-  return path.join(scope, fileName);
+  return `${scope}/${fileName}`;
 }
 
 export function readStoredFile(relativePath?: string | null): Buffer | null {

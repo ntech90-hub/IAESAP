@@ -523,7 +523,7 @@ export function ChatView({
                           )}
 
                           <div className="mt-1.5 flex items-center justify-between text-[10px] text-[#808080] dark:text-slate-500">
-                            <span className="flex items-center gap-1.5 uppercase tracking-wide font-semibold">
+                            <span className="flex flex-wrap items-center gap-1.5 uppercase tracking-wide font-semibold">
                               <span>{doc.sourceKind ?? 'DOC'}</span>
                               <span
                                 className={
@@ -534,6 +534,26 @@ export function ChatView({
                               >
                                 {isTemp ? 'Temporal' : 'Permanente'}
                               </span>
+                              {doc.workspaceSynced && (
+                                <span
+                                  title={
+                                    doc.workspacePinned
+                                      ? 'Adherido y fijado en el workspace para análisis completo'
+                                      : 'Adherido en el workspace en formato original'
+                                  }
+                                  className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                >
+                                  {doc.workspacePinned ? 'Completo' : 'En workspace'}
+                                </span>
+                              )}
+                              {!doc.workspaceSynced && doc.anythingLLMSyncError && (
+                                <span
+                                  title={doc.anythingLLMSyncError}
+                                  className="rounded bg-red-100 px-1.5 py-0.5 text-[9px] font-bold text-red-800 dark:bg-red-950/60 dark:text-red-300"
+                                >
+                                  Respaldo local
+                                </span>
+                              )}
                             </span>
                             <div className="flex items-center gap-1">
                               <button

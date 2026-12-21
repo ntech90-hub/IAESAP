@@ -338,9 +338,16 @@ class LocalStore {
     );
   }
 
-  deleteConversation(id: string, userId: string): { deleted: boolean; tempStoragePaths: string[] } {
+  deleteConversation(
+    id: string,
+    userId: string,
+  ): {
+    deleted: boolean;
+    tempStoragePaths: string[];
+    tempAnythingLLMDocs: Array<{ docPath: string; workspaceSlug: string | null; pinned: boolean }>;
+  } {
     const idx = this.data.conversations.findIndex((c) => c.id === id && c.userId === userId);
-    if (idx === -1) return { deleted: false, tempStoragePaths: [] };
+    if (idx === -1) return { deleted: false, tempStoragePaths: [], tempAnythingLLMDocs: [] };
     this.data.conversations.splice(idx, 1);
     this.data.messages = this.data.messages.filter((m) => m.conversationId !== id);
 
@@ -352,6 +359,13 @@ class LocalStore {
     const tempStoragePaths = tempDocs
       .map((d) => d.storagePath)
       .filter((p): p is string => Boolean(p));
+    const tempAnythingLLMDocs = tempDocs
+      .filter((d): d is DocumentRecord & { anythingLLMDocPath: string } => Boolean(d.anythingLLMDocPath))
+      .map((d) => ({
+        docPath: d.anythingLLMDocPath,
+        workspaceSlug: d.anythingLLMWorkspaceSlug ?? null,
+        pinned: Boolean(d.anythingLLMPinned),
+      }));
 
     if (tempDocIds.size > 0) {
       this.data.documents = this.data.documents.filter((d) => !tempDocIds.has(d.id));
@@ -359,7 +373,7 @@ class LocalStore {
     }
 
     this.persist();
-    return { deleted: true, tempStoragePaths };
+    return { deleted: true, tempStoragePaths, tempAnythingLLMDocs };
   }
 
   // Messages
