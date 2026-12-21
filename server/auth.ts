@@ -8,7 +8,25 @@ export interface SessionPayload {
   role?: 'superadmin' | 'admin';
   email?: string;
   name: string;
+  jti?: string;
   exp: number;
+}
+
+const revokedTokens = new Map<string, number>();
+
+function pruneRevokedTokens(): void {
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const [jti, exp] of revokedTokens.entries()) {
+    if (exp < nowSec) revokedTokens.delete(jti);
+  }
+}
+
+export function revokeToken(token: string | null | undefined): void {
+  if (!token) return;
+  const payload = verifyToken(token);
+  if (!payload?.jti || !payload.exp) return;
+  pruneRevokedTokens();
+  revokedTokens.set(payload.jti, payload.exp);
 }
 
 export function hashPassword(password: string): string {
@@ -41,12 +59,13 @@ function base64UrlDecode(input: string): string {
 }
 
 export function signToken(
-  payload: Omit<SessionPayload, 'exp'>,
-  ttlSeconds = 60 * 60 * 24 * 30,
+  payload: Omit<SessionPayload, 'exp' | 'jti'>,
+  ttlSeconds = config.sessionTtl.userSec,
 ): string {
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const fullPayload: SessionPayload = {
     ...payload,
+    jti: crypto.randomUUID(),
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const body = base64UrlEncode(JSON.stringify(fullPayload));
@@ -61,6 +80,8 @@ export function verifyToken(token: string): SessionPayload | null {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
     const [header, body, sig] = parts;
+    const parsedHeader = JSON.parse(base64UrlDecode(header)) as { alg?: string; typ?: string };
+    if (parsedHeader.alg !== 'HS256') return null;
     const expected = base64UrlEncode(
       crypto.createHmac('sha256', config.sessionSecret).update(`${header}.${body}`).digest(),
     );
@@ -71,13 +92,17 @@ export function verifyToken(token: string): SessionPayload | null {
     }
     const payload = JSON.parse(base64UrlDecode(body)) as SessionPayload;
     if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) return null;
+    if (payload.jti) {
+      pruneRevokedTokens();
+      if (revokedTokens.has(payload.jti)) return null;
+    }
     return payload;
   } catch {
     return null;
   }
 }
 
-function extractToken(req: Request, cookieName: string): { token: string | null; fromCookie: boolean } {
+export function extractToken(req: Request, cookieName: string): { token: string | null; fromCookie: boolean } {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     return { token: authHeader.slice(7).trim(), fromCookie: false };

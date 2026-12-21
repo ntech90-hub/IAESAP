@@ -1,5 +1,6 @@
 import { config } from './config.ts';
 import { store } from './store.ts';
+import { validateOutboundUrl } from './security.ts';
 import {
   isImageExtension,
   readStoredFile,
@@ -74,16 +75,18 @@ async function fetchAnythingLLM(path: string, init: RequestInit = {}): Promise<R
     throw new Error('Falta configurar la URL o la API Key de AnythingLLM en el servidor.');
   }
 
+  const targetUrl = validateOutboundUrl(`${anythingLLMRoot()}${path}`);
   const controller = new AbortController();
   const timeoutMs = path.endsWith('/update-embeddings') ? 10 * 60 * 1000 : 120 * 1000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(`${anythingLLMRoot()}${path}`, {
+    return await fetch(targetUrl, {
       ...init,
       headers: {
         Authorization: `Bearer ${config.anythingLLM.apiKey}`,
         ...init.headers,
       },
+      redirect: 'manual',
       signal: controller.signal,
     });
   } finally {

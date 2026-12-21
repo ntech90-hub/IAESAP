@@ -11,14 +11,22 @@ import { config } from './server/config.ts';
 import { store } from './server/store.ts';
 import {
   clearSessionCookie,
+  extractToken,
   getClientIp,
   requireAdmin,
   requireUser,
+  revokeToken,
   setSessionCookie,
   signToken,
   verifyPassword,
   type AuthedRequest,
 } from './server/auth.ts';
+import {
+  escapeCsvCell,
+  resolveRequestId,
+  safeEqualHex,
+  validateFileSignature,
+} from './server/security.ts';
 import {
   adminLoginSchema,
   assignDocumentsSchema,
@@ -184,13 +192,51 @@ function parseCsvRows(text: string): string[][] {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  // Request correlation ID for tracing and audit logs
+  app.use((req, res, next) => {
+    const requestId = resolveRequestId(req);
+    (req as AuthedRequest & { requestId?: string }).requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    next();
+  });
 
   app.use(
     helmet({
-      contentSecurityPolicy: false,
+      contentSecurityPolicy: config.isProd
+        ? {
+            directives: {
+              defaultSrc: ["'self'"],
+              scriptSrc: ["'self'"],
+              styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+              fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+              imgSrc: ["'self'", 'data:', 'blob:'],
+              connectSrc: ["'self'"],
+              objectSrc: ["'none'"],
+              baseUri: ["'self'"],
+              formAction: ["'self'"],
+              frameAncestors: ["'self'"],
+              upgradeInsecureRequests: [],
+            },
+          }
+        : false,
       crossOriginEmbedderPolicy: false,
+      xFrameOptions: false,
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      hsts: config.isProd
+        ? { maxAge: 31536000, includeSubDomains: true, preload: false }
+        : false,
     }),
   );
+
+  // Evitar almacenamiento en caché de respuestas de la API
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
 
   if (config.corsOrigin) {
     app.use(
@@ -223,6 +269,22 @@ async function startServer() {
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Demasiados intentos de acceso. Espera unos minutos e intenta de nuevo.' },
+  });
+
+  const uploadLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 25,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Demasiadas cargas de archivos seguidas. Espera unos minutos.' },
+  });
+
+  const exportLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Demasiadas exportaciones recientes. Espera unos minutos.' },
   });
 
   app.use('/api', apiLimiter);
@@ -363,6 +425,16 @@ async function startServer() {
       parsed.data.documentNumber,
     );
     if (!user) {
+      store.addAuditLog({
+        adminId: null,
+        adminEmail: parsed.data.email,
+        action: 'USER_LOGIN_FAILED',
+        targetType: 'user',
+        targetId: null,
+        metadata: { reason: 'credentials_mismatch' },
+        ipAddress: getClientIp(req),
+        requestId: (req as AuthedRequest & { requestId?: string }).requestId ?? null,
+      });
       res.status(401).json({
         error:
           'No encontramos un registro que coincida con ese correo, teléfono y número de documento. Verifica tus datos o regístrate por primera vez.',
@@ -402,6 +474,8 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', (req, res) => {
+    const { token } = extractToken(req, 'cd_user_session');
+    revokeToken(token);
     clearSessionCookie(res, 'cd_user_session', req);
     res.json({ ok: true });
   });
@@ -602,10 +676,16 @@ async function startServer() {
   });
 
   // Subir fuente TEMPORAL desde el chat ("alimentación temporal" — NO altera el workspace permanente)
-  app.post('/api/sources/upload', requireUser, uploadTemporary.single('file'), async (req: AuthedRequest, res) => {
+  app.post('/api/sources/upload', requireUser, uploadLimiter, uploadTemporary.single('file'), async (req: AuthedRequest, res) => {
     const file = req.file;
     if (!file) {
       res.status(400).json({ error: `Selecciona un archivo válido: ${TEMPORARY_FORMAT_LABEL}.` });
+      return;
+    }
+
+    const sigCheck = validateFileSignature(file.buffer, getNormalizedExtension(file.originalname));
+    if (!sigCheck.ok) {
+      res.status(400).json({ error: sigCheck.reason ?? 'Firma de archivo no válida.' });
       return;
     }
 
@@ -1072,6 +1152,16 @@ async function startServer() {
 
     const admin = store.findAdminByEmail(parsed.data.email);
     if (!admin || !verifyPassword(parsed.data.password, admin.passwordHash)) {
+      store.addAuditLog({
+        adminId: null,
+        adminEmail: parsed.data.email.trim().toLowerCase(),
+        action: 'ADMIN_LOGIN_FAILED',
+        targetType: 'admin',
+        targetId: null,
+        metadata: { reason: 'invalid_credentials' },
+        ipAddress: getClientIp(req),
+        requestId: (req as AuthedRequest & { requestId?: string }).requestId ?? null,
+      });
       res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
       return;
     }
@@ -1085,17 +1175,21 @@ async function startServer() {
       targetId: admin.id,
       metadata: {},
       ipAddress: getClientIp(req),
+      requestId: (req as AuthedRequest & { requestId?: string }).requestId ?? null,
     });
 
-    const token = signToken({
-      sub: admin.id,
-      kind: 'admin',
-      role: admin.role,
-      email: admin.email,
-      name: admin.fullName,
-    });
+    const token = signToken(
+      {
+        sub: admin.id,
+        kind: 'admin',
+        role: admin.role,
+        email: admin.email,
+        name: admin.fullName,
+      },
+      config.sessionTtl.adminSec,
+    );
 
-    setSessionCookie(res, 'cd_admin_session', token, 1000 * 60 * 60 * 8, req);
+    setSessionCookie(res, 'cd_admin_session', token, config.sessionTtl.adminSec * 1000, req);
     res.json({
       admin: {
         id: admin.id,
@@ -1127,6 +1221,8 @@ async function startServer() {
   });
 
   app.post('/api/admin/logout', (req, res) => {
+    const { token } = extractToken(req, 'cd_admin_session');
+    revokeToken(token);
     clearSessionCookie(res, 'cd_admin_session', req);
     res.json({ ok: true });
   });
@@ -1209,10 +1305,26 @@ async function startServer() {
   });
 
   // Carga de documento PERMANENTE al workspace en su formato original (PDF, Word, Excel, PowerPoint, etc.)
-  app.post('/api/admin/documents', requireAdmin, uploadPermanent.single('file'), async (req: AuthedRequest, res) => {
+  app.post('/api/admin/documents', requireAdmin, uploadLimiter, uploadPermanent.single('file'), async (req: AuthedRequest, res) => {
     const file = req.file;
     if (!file) {
       res.status(400).json({ error: `Selecciona un archivo válido: ${PERMANENT_FORMAT_LABEL}.` });
+      return;
+    }
+
+    const sigCheck = validateFileSignature(file.buffer, getNormalizedExtension(file.originalname));
+    if (!sigCheck.ok) {
+      store.addAuditLog({
+        adminId: req.session!.sub,
+        adminEmail: req.session!.email ?? null,
+        action: 'DOCUMENT_UPLOAD_BLOCKED',
+        targetType: 'document',
+        targetId: null,
+        metadata: { filename: sanitizeOriginalFilename(file.originalname), reason: sigCheck.reason },
+        ipAddress: getClientIp(req),
+        requestId: (req as AuthedRequest & { requestId?: string }).requestId ?? null,
+      });
+      res.status(400).json({ error: sigCheck.reason ?? 'Firma de archivo no válida.' });
       return;
     }
 
@@ -1588,7 +1700,60 @@ async function startServer() {
     res.json({ logs: store.listAuditLogs(150) });
   });
 
-  app.get('/api/admin/export', requireAdmin, (req: AuthedRequest, res) => {
+  app.get('/api/admin/audit-logs/verify', requireAdmin, (req: AuthedRequest, res) => {
+    const verification = store.verifyAuditLogChain();
+    res.json({
+      ...verification,
+      verifiedAt: new Date().toISOString(),
+      requestId: (req as AuthedRequest & { requestId?: string }).requestId ?? null,
+    });
+  });
+
+  app.get('/api/admin/documents/:id/verify-integrity', requireAdmin, (req: AuthedRequest, res) => {
+    const doc = store.findDocumentById(req.params.id);
+    if (!doc) {
+      res.status(404).json({ error: 'Documento no encontrado.' });
+      return;
+    }
+    const storedBuffer = readStoredFile(doc.storagePath);
+    if (!storedBuffer) {
+      res.json({
+        documentId: doc.id,
+        name: doc.name,
+        storedFilePresent: false,
+        registeredSha256: doc.checksumSha256,
+        computedSha256: null,
+        integrityValid: false,
+        verifiedAt: new Date().toISOString(),
+      });
+      return;
+    }
+    const computedSha256 = crypto.createHash('sha256').update(storedBuffer).digest('hex');
+    const integrityValid = safeEqualHex(doc.checksumSha256, computedSha256);
+
+    store.addAuditLog({
+      adminId: req.session!.sub,
+      adminEmail: req.session!.email ?? null,
+      action: 'DOCUMENT_INTEGRITY_VERIFIED',
+      targetType: 'document',
+      targetId: doc.id,
+      metadata: { integrityValid, name: doc.name },
+      ipAddress: getClientIp(req),
+      requestId: (req as AuthedRequest & { requestId?: string }).requestId ?? null,
+    });
+
+    res.json({
+      documentId: doc.id,
+      name: doc.name,
+      storedFilePresent: true,
+      registeredSha256: doc.checksumSha256,
+      computedSha256,
+      integrityValid,
+      verifiedAt: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/admin/export', requireAdmin, exportLimiter, (req: AuthedRequest, res) => {
     const format = req.query.format === 'csv' ? 'csv' : 'json';
     const users = store.listUsers();
     const userMap = new Map(users.map((u) => [u.id, u]));
@@ -1622,6 +1787,7 @@ async function startServer() {
       targetId: null,
       metadata: { format, rows: rows.length },
       ipAddress: getClientIp(req),
+      requestId: (req as AuthedRequest & { requestId?: string }).requestId ?? null,
     });
 
     if (format === 'csv') {
@@ -1640,10 +1806,9 @@ async function startServer() {
         'sources',
         'createdAt',
       ];
-      const escapeCsv = (val: string) => `"${String(val).replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
       const csv = [
         headers.join(','),
-        ...rows.map((r) => headers.map((h) => escapeCsv(String((r as Record<string, unknown>)[h] ?? ''))).join(',')),
+        ...rows.map((r) => headers.map((h) => escapeCsvCell((r as Record<string, unknown>)[h] ?? '')).join(',')),
       ].join('\n');
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', 'attachment; filename="conversaciones-auditoria.csv"');
@@ -1656,10 +1821,14 @@ async function startServer() {
     res.json({ exportedAt: new Date().toISOString(), totalMessages: rows.length, messages: rows });
   });
 
-  // Error handler for Multer / JSON
-  app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    console.error('[server]', err.message);
-    res.status(400).json({ error: err.message || 'Error procesando la solicitud.' });
+  // Error handler for Multer / JSON (oculta detalles internos en producción)
+  app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const requestId = (req as AuthedRequest & { requestId?: string }).requestId ?? null;
+    console.error(`[server${requestId ? `:${requestId}` : ''}]`, err.message);
+    res.status(400).json({
+      error: config.isProd ? 'No se pudo procesar la solicitud.' : (err.message || 'Error procesando la solicitud.'),
+      requestId,
+    });
   });
 
   // Vite middleware en dev / estáticos en prod
@@ -1670,8 +1839,31 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ...(disableHmr ? { hmr: false, ws: false } : {}),
+      },
+      ...(disableHmr
+        ? {
+            plugins: [
+              {
+                name: 'disable-hmr-client-connect',
+                enforce: 'post' as const,
+                transform(code: string, id: string) {
+                  if (id.includes('/vite/dist/client/client.mjs')) {
+                    return code.replace(
+                      /let wsTransport = createWebSocketModuleRunnerTransport\([\s\S]*?wsTransport\.send\(data\);\s*\}\s*\};/,
+                      'return { async connect() {}, async disconnect() {}, async send() {} };',
+                    );
+                  }
+                  return null;
+                },
+              },
+            ],
+          }
+        : {}),
       appType: 'spa',
     });
     app.use(vite.middlewares);
