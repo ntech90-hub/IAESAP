@@ -13,32 +13,31 @@ import type {
   UserProfile,
 } from '../types';
 import type { RegistrationFormValues } from '../schemas/registration';
+import { secureLocalStorage, secureSessionStorage } from './secureStorage';
 
 const LEGACY_USER_TOKEN_KEY = 'cd_user_token';
 const LEGACY_ADMIN_TOKEN_KEY = 'cd_admin_token';
+const LEGACY_SENSITIVE_KEYS = [LEGACY_USER_TOKEN_KEY, LEGACY_ADMIN_TOKEN_KEY];
 const HAS_REGISTERED_FLAG_KEY = 'cd_has_registered';
 
 // Tokens live strictly in JS memory; persistence across reloads uses HttpOnly session cookies.
 let inMemoryUserToken: string | null = null;
 let inMemoryAdminToken: string | null = null;
+let cachedHasRegistered = false;
 
 function clearLegacyTokenStorage() {
-  try {
-    localStorage.removeItem(LEGACY_USER_TOKEN_KEY);
-    localStorage.removeItem(LEGACY_ADMIN_TOKEN_KEY);
-  } catch {
-    // ignore storage errors
-  }
+  secureLocalStorage.purgePlaintextKeys(LEGACY_SENSITIVE_KEYS);
+  secureSessionStorage.purgePlaintextKeys(LEGACY_SENSITIVE_KEYS);
 }
 
 clearLegacyTokenStorage();
+void secureLocalStorage.getItem(HAS_REGISTERED_FLAG_KEY).then((val) => {
+  cachedHasRegistered = val === '1';
+});
 
 function markUserRegistered() {
-  try {
-    localStorage.setItem(HAS_REGISTERED_FLAG_KEY, '1');
-  } catch {
-    // ignore storage errors
-  }
+  cachedHasRegistered = true;
+  void secureLocalStorage.setItem(HAS_REGISTERED_FLAG_KEY, '1');
 }
 
 function getAuthHeaders(kind: 'user' | 'admin' | 'none' = 'none'): HeadersInit {
@@ -86,12 +85,12 @@ async function requestJson<T>(
 }
 
 export const api = {
-  hasSavedRegistration: (): boolean => {
-    try {
-      return localStorage.getItem(HAS_REGISTERED_FLAG_KEY) === '1';
-    } catch {
-      return false;
-    }
+  hasSavedRegistration: (): boolean => cachedHasRegistered,
+
+  loadSavedRegistration: async (): Promise<boolean> => {
+    const val = await secureLocalStorage.getItem(HAS_REGISTERED_FLAG_KEY);
+    cachedHasRegistered = val === '1';
+    return cachedHasRegistered;
   },
 
   getEntities: (q: string) =>
@@ -135,6 +134,7 @@ export const api = {
   logoutUser: async () => {
     await requestJson('/api/auth/logout', { method: 'POST' }, 'user').catch(() => {});
     inMemoryUserToken = null;
+    secureSessionStorage.clear();
     clearLegacyTokenStorage();
   },
 
@@ -293,6 +293,7 @@ export const api = {
   adminLogout: async () => {
     await requestJson('/api/admin/logout', { method: 'POST' }, 'admin').catch(() => {});
     inMemoryAdminToken = null;
+    secureSessionStorage.clear();
     clearLegacyTokenStorage();
   },
 

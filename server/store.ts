@@ -3,7 +3,14 @@ import path from 'path';
 import crypto from 'crypto';
 import { config } from './config.ts';
 import { hashPassword } from './auth.ts';
-import { computeAuditEntryHash, isOutsideBusinessHoursCot, safeEqualHex } from './security.ts';
+import {
+  computeAuditEntryHash,
+  decryptStorePayload,
+  encryptStorePayload,
+  isEncryptedStorePayload,
+  isOutsideBusinessHoursCot,
+  safeEqualHex,
+} from './security.ts';
 import type {
   AdminRecord,
   AuditLogRecord,
@@ -189,7 +196,16 @@ class LocalStore {
   private load(): StoreData {
     try {
       if (fs.existsSync(this.filePath)) {
-        const raw = fs.readFileSync(this.filePath, 'utf8');
+        const fileContent = fs.readFileSync(this.filePath, 'utf8');
+        let raw = fileContent;
+        if (isEncryptedStorePayload(fileContent.trim())) {
+          if (!config.dataEncryptionKey) {
+            throw new Error(
+              'El almacenamiento local está cifrado, pero falta DATA_ENCRYPTION_KEY en el entorno.',
+            );
+          }
+          raw = decryptStorePayload(fileContent.trim(), config.dataEncryptionKey);
+        }
         const parsed = JSON.parse(raw) as StoreData;
         if (parsed && Array.isArray(parsed.admins) && Array.isArray(parsed.documents)) {
           parsed.documents = parsed.documents.map((doc) => {
@@ -215,6 +231,9 @@ class LocalStore {
         }
       }
     } catch (err) {
+      if (err instanceof Error && err.message.includes('DATA_ENCRYPTION_KEY')) {
+        throw err;
+      }
       console.error('[store] No se pudo leer el archivo existente, recreando seed:', err);
     }
     const seed = buildInitialSeed();
@@ -227,8 +246,13 @@ class LocalStore {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     }
+    const serialized = JSON.stringify(target, null, 2);
+    const payload =
+      config.dataEncryptionKey.length >= 16
+        ? encryptStorePayload(serialized, config.dataEncryptionKey)
+        : serialized;
     const tmpPath = `${this.filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(target, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmpPath, this.filePath);
   }
 

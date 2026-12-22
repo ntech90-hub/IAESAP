@@ -13,6 +13,7 @@ import {
   clearSessionCookie,
   extractToken,
   getClientIp,
+  hashPassword,
   requireAdmin,
   requireUser,
   revokeToken,
@@ -22,7 +23,10 @@ import {
   type AuthedRequest,
 } from './server/auth.ts';
 import {
+  AccountLockoutTracker,
   escapeCsvCell,
+  hasDangerousObjectKeys,
+  isSafeResourceId,
   resolveRequestId,
   safeEqualHex,
   validateFileSignature,
@@ -249,6 +253,28 @@ async function startServer() {
 
   app.use(express.json({ limit: '1mb' }));
 
+  // Bloqueo de llaves peligrosas (prototype pollution) en payloads JSON
+  app.use('/api', (req, res, next) => {
+    if (req.body && typeof req.body === 'object' && hasDangerousObjectKeys(req.body)) {
+      res.status(400).json({ error: 'La solicitud contiene propiedades no permitidas.' });
+      return;
+    }
+    next();
+  });
+
+  // Validación estricta de identificadores de ruta (:id) contra caracteres de inyección
+  app.param('id', (_req, res, next, idValue) => {
+    if (!isSafeResourceId(idValue)) {
+      res.status(400).json({ error: 'Identificador de recurso inválido.' });
+      return;
+    }
+    next();
+  });
+
+  const userLoginLockout = new AccountLockoutTracker(5, 15 * 60 * 1000, 15 * 60 * 1000);
+  const adminLoginLockout = new AccountLockoutTracker(5, 15 * 60 * 1000, 15 * 60 * 1000);
+  const dummyPasswordHash = hashPassword(crypto.randomBytes(24).toString('hex'));
+
   const apiLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: 120,
@@ -419,16 +445,27 @@ async function startServer() {
       return;
     }
 
+    const userLockKey = `${parsed.data.email}|${parsed.data.documentNumber.trim().toUpperCase()}`;
+    const userRetryAfter = userLoginLockout.getRemainingLockSeconds(userLockKey);
+    if (userRetryAfter > 0) {
+      res.setHeader('Retry-After', String(userRetryAfter));
+      res.status(429).json({
+        error: 'Cuenta temporalmente bloqueada por múltiples intentos fallidos. Espera unos minutos e intenta de nuevo.',
+      });
+      return;
+    }
+
     const user = store.findUserByLoginCredentials(
       parsed.data.email,
       parsed.data.phone,
       parsed.data.documentNumber,
     );
     if (!user) {
+      const lockState = userLoginLockout.recordFailure(userLockKey);
       store.addAuditLog({
         adminId: null,
         adminEmail: parsed.data.email,
-        action: 'USER_LOGIN_FAILED',
+        action: lockState.locked ? 'USER_LOGIN_LOCKED' : 'USER_LOGIN_FAILED',
         targetType: 'user',
         targetId: null,
         metadata: { reason: 'credentials_mismatch' },
@@ -441,6 +478,8 @@ async function startServer() {
       });
       return;
     }
+
+    userLoginLockout.reset(userLockKey);
 
     const conversation =
       store.findLatestConversationByUser(user.id) ??
@@ -1150,12 +1189,27 @@ async function startServer() {
       return;
     }
 
+    const adminEmailKey = parsed.data.email.trim().toLowerCase();
+    const adminRetryAfter = adminLoginLockout.getRemainingLockSeconds(adminEmailKey);
+    if (adminRetryAfter > 0) {
+      res.setHeader('Retry-After', String(adminRetryAfter));
+      res.status(429).json({
+        error: 'Cuenta administrativa bloqueada temporalmente por intentos fallidos. Espera unos minutos.',
+      });
+      return;
+    }
+
     const admin = store.findAdminByEmail(parsed.data.email);
-    if (!admin || !verifyPassword(parsed.data.password, admin.passwordHash)) {
+    const passwordMatches = verifyPassword(
+      parsed.data.password,
+      admin ? admin.passwordHash : dummyPasswordHash,
+    );
+    if (!admin || !passwordMatches) {
+      const lockState = adminLoginLockout.recordFailure(adminEmailKey);
       store.addAuditLog({
         adminId: null,
-        adminEmail: parsed.data.email.trim().toLowerCase(),
-        action: 'ADMIN_LOGIN_FAILED',
+        adminEmail: adminEmailKey,
+        action: lockState.locked ? 'ADMIN_LOGIN_LOCKED' : 'ADMIN_LOGIN_FAILED',
         targetType: 'admin',
         targetId: null,
         metadata: { reason: 'invalid_credentials' },
@@ -1165,6 +1219,8 @@ async function startServer() {
       res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
       return;
     }
+
+    adminLoginLockout.reset(adminEmailKey);
 
     store.updateAdminLogin(admin.id);
     store.addAuditLog({

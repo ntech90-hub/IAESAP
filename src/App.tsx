@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { api } from './services/api';
+import { secureLocalStorage } from './services/secureStorage';
 import { RegistrationView } from './components/RegistrationView';
 import { ChatView } from './components/ChatView';
 import { AdminView } from './components/AdminView';
@@ -12,13 +13,8 @@ const queryClient = new QueryClient();
 type ViewMode = 'register' | 'chat' | 'admin';
 
 function AppShell() {
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('cd_theme') === 'dark';
-    } catch {
-      return false;
-    }
-  });
+  const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [themeLoaded, setThemeLoaded] = useState<boolean>(false);
   const [view, setView] = useState<ViewMode>('register');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [initialConversationId, setInitialConversationId] = useState<string | undefined>();
@@ -27,13 +23,25 @@ function AppShell() {
   const [checkingSession, setCheckingSession] = useState(true);
 
   useEffect(() => {
+    let active = true;
+    secureLocalStorage
+      .getItem('cd_theme')
+      .then((value) => {
+        if (active && value === 'dark') setDarkMode(true);
+      })
+      .finally(() => {
+        if (active) setThemeLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
-    try {
-      localStorage.setItem('cd_theme', darkMode ? 'dark' : 'light');
-    } catch {
-      // ignorar si localStorage no está disponible
-    }
-  }, [darkMode]);
+    if (!themeLoaded) return;
+    void secureLocalStorage.setItem('cd_theme', darkMode ? 'dark' : 'light');
+  }, [darkMode, themeLoaded]);
 
   useEffect(() => {
     api

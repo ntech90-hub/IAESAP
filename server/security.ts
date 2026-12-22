@@ -202,3 +202,123 @@ export function safeEqualHex(a: string, b: string): boolean {
     return false;
   }
 }
+
+const STORE_ENVELOPE_PREFIX = 'enc:v1:';
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const SAFE_RESOURCE_ID_RE = /^[A-Za-z0-9_-]{1,120}$/;
+
+/**
+ * Encrypts a JSON string for storage at rest using AES-256-GCM and scrypt key derivation.
+ */
+export function encryptStorePayload(plainText: string, secret: string): string {
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(secret, salt, 32);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return [
+    STORE_ENVELOPE_PREFIX.slice(0, -1),
+    salt.toString('base64'),
+    iv.toString('base64'),
+    authTag.toString('base64'),
+    encrypted.toString('base64'),
+  ].join(':');
+}
+
+export function isEncryptedStorePayload(raw: string): boolean {
+  return raw.startsWith(STORE_ENVELOPE_PREFIX);
+}
+
+/**
+ * Decrypts an AES-256-GCM store envelope created by encryptStorePayload.
+ */
+export function decryptStorePayload(envelope: string, secret: string): string {
+  const parts = envelope.slice(STORE_ENVELOPE_PREFIX.length).split(':');
+  if (parts.length !== 4) {
+    throw new Error('Formato cifrado de almacenamiento inválido.');
+  }
+  const [saltB64, ivB64, tagB64, dataB64] = parts;
+  const salt = Buffer.from(saltB64, 'base64');
+  const iv = Buffer.from(ivB64, 'base64');
+  const authTag = Buffer.from(tagB64, 'base64');
+  const encrypted = Buffer.from(dataB64, 'base64');
+  const key = crypto.scryptSync(secret, salt, 32);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+}
+
+/**
+ * Recursively detects prototype-pollution keys (__proto__, constructor, prototype).
+ */
+export function hasDangerousObjectKeys(value: unknown, depth = 0): boolean {
+  if (depth > 20 || value === null || typeof value !== 'object') return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasDangerousObjectKeys(item, depth + 1));
+  }
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    if (DANGEROUS_KEYS.has(key)) return true;
+    if (hasDangerousObjectKeys((value as Record<string, unknown>)[key], depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates route :id parameters against strict alphanumeric/UUID-safe pattern.
+ */
+export function isSafeResourceId(id: string | undefined): boolean {
+  return typeof id === 'string' && SAFE_RESOURCE_ID_RE.test(id);
+}
+
+/**
+ * In-memory per-account brute-force lockout tracker (complements IP rate limiting).
+ */
+export class AccountLockoutTracker {
+  private attempts = new Map<string, { count: number; firstAttemptAt: number; lockedUntil: number }>();
+
+  constructor(
+    private readonly maxAttempts = 5,
+    private readonly windowMs = 15 * 60 * 1000,
+    private readonly lockoutMs = 15 * 60 * 1000,
+  ) {}
+
+  private normalize(key: string): string {
+    return key.trim().toLowerCase().slice(0, 200);
+  }
+
+  getRemainingLockSeconds(key: string): number {
+    const entry = this.attempts.get(this.normalize(key));
+    if (!entry) return 0;
+    const now = Date.now();
+    if (entry.lockedUntil > now) {
+      return Math.ceil((entry.lockedUntil - now) / 1000);
+    }
+    if (now - entry.firstAttemptAt > this.windowMs) {
+      this.attempts.delete(this.normalize(key));
+    }
+    return 0;
+  }
+
+  recordFailure(key: string): { locked: boolean; retryAfterSec: number } {
+    const norm = this.normalize(key);
+    const now = Date.now();
+    const existing = this.attempts.get(norm);
+    if (!existing || now - existing.firstAttemptAt > this.windowMs) {
+      this.attempts.set(norm, { count: 1, firstAttemptAt: now, lockedUntil: 0 });
+      return { locked: false, retryAfterSec: 0 };
+    }
+    existing.count += 1;
+    if (existing.count >= this.maxAttempts) {
+      existing.lockedUntil = now + this.lockoutMs;
+      return { locked: true, retryAfterSec: Math.ceil(this.lockoutMs / 1000) };
+    }
+    return { locked: false, retryAfterSec: 0 };
+  }
+
+  reset(key: string): void {
+    this.attempts.delete(this.normalize(key));
+  }
+}

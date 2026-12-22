@@ -68,8 +68,11 @@ model User {
   fullName          String       @map("full_name") @db.VarChar(150)
   documentType      DocumentType @map("document_type")
   documentNumber    String       @map("document_number") @db.VarChar(40)
+  email             String?      @db.VarChar(180)
+  phone             String?      @db.VarChar(24)
   entity            String       @db.VarChar(200)
   position          String       @db.VarChar(150)
+  workspaceId       String?      @map("workspace_id") @db.Uuid
   consentAcceptedAt DateTime     @map("consent_accepted_at") @db.Timestamptz(6)
   consentIp         String       @map("consent_ip") @db.Inet
   consentVersion    String       @default("v1.0") @map("consent_version") @db.VarChar(20)
@@ -115,17 +118,22 @@ model Message {
 model Document {
   id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name             String         @db.VarChar(255)
-  originalFilename String         @map("original_filename") @db.VarChar(255)
-  mimeType         String         @map("mime_type") @db.VarChar(120)
-  fileSizeBytes    BigInt         @map("file_size_bytes")
-  checksumSha256   String         @unique(map: "uq_documents_checksum") @map("checksum_sha256") @db.Char(64)
-  status           DocumentStatus @default(pending)
-  errorMessage     String?        @map("error_message")
-  chunkCount       Int            @default(0) @map("chunk_count")
-  uploadedBy       String         @map("uploaded_by") @db.Uuid
-  indexedAt        DateTime?      @map("indexed_at") @db.Timestamptz(6)
-  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  originalFilename  String         @map("original_filename") @db.VarChar(255)
+  mimeType          String         @map("mime_type") @db.VarChar(120)
+  scope             String         @default("permanent") @db.VarChar(20)
+  sourceKind        String         @default("pdf") @map("source_kind") @db.VarChar(20)
+  conversationId    String?        @map("conversation_id") @db.Uuid
+  storagePath       String?        @map("storage_path")
+  citationReference String?        @map("citation_reference")
+  fileSizeBytes     BigInt         @map("file_size_bytes")
+  checksumSha256    String         @unique(map: "uq_documents_checksum") @map("checksum_sha256") @db.Char(64)
+  status            DocumentStatus @default(pending)
+  errorMessage      String?        @map("error_message")
+  chunkCount        Int            @default(0) @map("chunk_count")
+  uploadedBy        String         @map("uploaded_by") @db.Uuid
+  indexedAt         DateTime?      @map("indexed_at") @db.Timestamptz(6)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   uploader Admin           @relation(fields: [uploadedBy], references: [id], onDelete: Restrict)
   chunks   DocumentChunk[]
@@ -155,11 +163,16 @@ model DocumentChunk {
 model AuditLog {
   id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   adminId    String?  @map("admin_id") @db.Uuid
+  adminEmail String?  @map("admin_email") @db.VarChar(180)
   action     String   @db.VarChar(80)
   targetType String   @map("target_type") @db.VarChar(50)
   targetId   String?  @map("target_id") @db.Uuid
   metadata   Json     @default("{}")
   ipAddress  String?  @map("ip_address") @db.Inet
+  requestId  String?  @map("request_id") @db.VarChar(64)
+  afterHours Boolean  @default(false) @map("after_hours")
+  prevHash   String?  @map("prev_hash") @db.VarChar(64)
+  entryHash  String?  @map("entry_hash") @db.Char(64)
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   admin Admin? @relation(fields: [adminId], references: [id], onDelete: SetNull)

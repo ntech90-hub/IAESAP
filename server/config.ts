@@ -52,6 +52,7 @@ export const config = {
     password: (process.env.ADMIN_SEED_PASSWORD ?? '').trim(),
   },
   dataFile: process.env.DATA_STORE_PATH ?? 'data/store.json',
+  dataEncryptionKey: (process.env.DATA_ENCRYPTION_KEY ?? '').trim(),
   uploadMaxBytes: 20 * 1024 * 1024, // 20 MB
   consentVersion: 'v1.0',
 };

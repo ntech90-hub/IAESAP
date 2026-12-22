@@ -58,6 +58,18 @@ export function RegistrationView({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [workspaces, setWorkspaces] = useState<PublicWorkspace[]>([]);
 
+  useEffect(() => {
+    let active = true;
+    void api.loadSavedRegistration().then((hasSaved) => {
+      if (active && hasSaved) {
+        setAuthMode('login');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const [selTema, setSelTema] = useState<string>(TEMA_OPTIONS[0].value);
   const [selNecesito, setSelNecesito] = useState<string>(NECESITO_OPTIONS[0].value);
   const [selFormato, setSelFormato] = useState<string>(FORMATO_OPTIONS[0].value);
