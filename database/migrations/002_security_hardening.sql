@@ -3,6 +3,7 @@
 -- Motor: PostgreSQL 16 + pgvector
 -- Objetivo: Blindar el acceso a datos contra inyección SQL, escalación de
 --           privilegios y alteración de bitácoras de auditoría.
+-- Idempotente: Puede reaplicarse sobre esquemas con versión previa de 002.
 -- =============================================================================
 
 BEGIN;
@@ -27,30 +28,43 @@ ALTER TABLE audit_logs
     ADD COLUMN IF NOT EXISTS prev_hash   VARCHAR(64),
     ADD COLUMN IF NOT EXISTS entry_hash  CHAR(64);
 
--- 2. Restricciones estrictas de integridad y formato
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_email_normalized') THEN
-        ALTER TABLE users ADD CONSTRAINT chk_users_email_normalized
-            CHECK (email IS NULL OR (email = LOWER(TRIM(email)) AND POSITION('@' IN email) > 1));
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_phone_digits') THEN
-        ALTER TABLE users ADD CONSTRAINT chk_users_phone_digits
-            CHECK (phone IS NULL OR REGEXP_REPLACE(phone, '\D', '', 'g') ~ '^[0-9]{10,15}$');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_documents_sha256_hex') THEN
-        ALTER TABLE documents ADD CONSTRAINT chk_documents_sha256_hex
-            CHECK (checksum_sha256 ~ '^[0-9a-f]{64}$');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_documents_scope') THEN
-        ALTER TABLE documents ADD CONSTRAINT chk_documents_scope
-            CHECK (scope IN ('permanent', 'temporary'));
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_audit_entry_hash_hex') THEN
-        ALTER TABLE audit_logs ADD CONSTRAINT chk_audit_entry_hash_hex
-            CHECK (entry_hash IS NULL OR entry_hash ~ '^[0-9a-f]{64}$');
-    END IF;
-END $$;
+-- 2. Restricciones estrictas de integridad y formato (reemplazadas de forma idempotente)
+-- O-02: Email normalizado en minúsculas, sin espacios, con dominio y TLD válidos y sin '..'
+ALTER TABLE users DROP CONSTRAINT IF EXISTS chk_users_email_normalized;
+ALTER TABLE users ADD CONSTRAINT chk_users_email_normalized
+    CHECK (
+        email IS NULL OR (
+            email = LOWER(TRIM(email))
+            AND CHAR_LENGTH(email) <= 180
+            AND email ~ '^[a-z0-9.!#$%&''*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$'
+            AND email NOT LIKE '%..%'
+            AND LEFT(SPLIT_PART(email, '@', 1), 1) <> '.'
+            AND RIGHT(SPLIT_PART(email, '@', 1), 1) <> '.'
+        )
+    );
+
+-- O-01: Teléfono solo admite '+', dígitos, espacios, paréntesis y guiones, y 10–15 dígitos reales
+ALTER TABLE users DROP CONSTRAINT IF EXISTS chk_users_phone_digits;
+ALTER TABLE users ADD CONSTRAINT chk_users_phone_digits
+    CHECK (
+        phone IS NULL OR (
+            phone = TRIM(phone)
+            AND phone ~ '^\+?[0-9[:space:]()-]{10,20}$'
+            AND REGEXP_REPLACE(phone, '[^0-9]', '', 'g') ~ '^[0-9]{10,15}$'
+        )
+    );
+
+ALTER TABLE documents DROP CONSTRAINT IF EXISTS chk_documents_sha256_hex;
+ALTER TABLE documents ADD CONSTRAINT chk_documents_sha256_hex
+    CHECK (checksum_sha256 ~ '^[0-9a-f]{64}$');
+
+ALTER TABLE documents DROP CONSTRAINT IF EXISTS chk_documents_scope;
+ALTER TABLE documents ADD CONSTRAINT chk_documents_scope
+    CHECK (scope IN ('permanent', 'temporary'));
+
+ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS chk_audit_entry_hash_hex;
+ALTER TABLE audit_logs ADD CONSTRAINT chk_audit_entry_hash_hex
+    CHECK (entry_hash IS NULL OR entry_hash ~ '^[0-9a-f]{64}$');
 
 CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email)) WHERE email IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_audit_logs_request_id ON audit_logs (request_id) WHERE request_id IS NOT NULL;
@@ -71,7 +85,7 @@ CREATE TRIGGER trg_audit_logs_immutable
     FOR EACH ROW
     EXECUTE FUNCTION prevent_audit_log_mutation();
 
--- 4. Búsqueda vectorial segura con parámetros tipados (sin SQL dinámico)
+-- 4. Búsqueda vectorial segura con parámetros tipados (sin SQL dinámico; respeta RLS por SECURITY INVOKER)
 CREATE OR REPLACE FUNCTION app_search_chunks(
     p_query_embedding vector(1024),
     p_document_ids    UUID[],
@@ -103,12 +117,17 @@ AS $$
     FROM document_chunks c
     INNER JOIN documents d ON d.id = c.document_id
     WHERE d.status = 'ready'
-      AND (p_document_ids IS NULL OR d.id = ANY(p_document_ids))
+      AND (
+          p_document_ids IS NULL
+          OR (cardinality(p_document_ids) > 0 AND d.id = ANY(p_document_ids))
+      )
     ORDER BY c.embedding <=> p_query_embedding ASC
     LIMIT LEAST(GREATEST(COALESCE(p_limit, 8), 1), 30);
 $$;
 
--- 5. Row Level Security (RLS): aislamiento por usuario y rol (fail-closed)
+-- 5. Row Level Security (RLS): aislamiento fail-closed por usuario y rol
+-- Expresión segura: NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
+-- evita que cadenas vacías o espacios en blanco actúen como usuario autenticado.
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE conversations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
@@ -116,13 +135,16 @@ ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE document_chunks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 
--- users: el usuario solo ve/actualiza su propio registro; admin tiene lectura total
+-- users: el usuario solo ve/actualiza su propio registro; admin/auth_lookup según flujo
 DROP POLICY IF EXISTS p_users_self_or_admin ON users;
 CREATE POLICY p_users_self_or_admin ON users
     FOR SELECT
     USING (
         current_setting('app.current_role', true) IN ('admin', 'superadmin', 'auth_lookup')
-        OR id::text = current_setting('app.current_user_id', true)
+        OR (
+            current_setting('app.current_role', true) = 'user'
+            AND id::text = NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
+        )
     );
 
 DROP POLICY IF EXISTS p_users_insert_auth ON users;
@@ -137,11 +159,17 @@ CREATE POLICY p_users_update_self_or_admin ON users
     FOR UPDATE
     USING (
         current_setting('app.current_role', true) IN ('admin', 'superadmin')
-        OR id::text = current_setting('app.current_user_id', true)
+        OR (
+            current_setting('app.current_role', true) = 'user'
+            AND id::text = NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
+        )
     )
     WITH CHECK (
         current_setting('app.current_role', true) IN ('admin', 'superadmin')
-        OR id::text = current_setting('app.current_user_id', true)
+        OR (
+            current_setting('app.current_role', true) = 'user'
+            AND id::text = NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
+        )
     );
 
 -- conversations: estrictamente del usuario dueño o admin
@@ -150,11 +178,17 @@ CREATE POLICY p_conversations_owner_or_admin ON conversations
     FOR ALL
     USING (
         current_setting('app.current_role', true) IN ('admin', 'superadmin')
-        OR user_id::text = current_setting('app.current_user_id', true)
+        OR (
+            current_setting('app.current_role', true) = 'user'
+            AND user_id::text = NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
+        )
     )
     WITH CHECK (
         current_setting('app.current_role', true) IN ('admin', 'superadmin')
-        OR user_id::text = current_setting('app.current_user_id', true)
+        OR (
+            current_setting('app.current_role', true) = 'user'
+            AND user_id::text = NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
+        )
     );
 
 -- messages: solo mensajes pertenecientes a conversaciones del usuario o admin
@@ -163,34 +197,45 @@ CREATE POLICY p_messages_owner_or_admin ON messages
     FOR ALL
     USING (
         current_setting('app.current_role', true) IN ('admin', 'superadmin')
-        OR EXISTS (
-            SELECT 1 FROM conversations c
-            WHERE c.id = messages.conversation_id
-              AND c.user_id::text = current_setting('app.current_user_id', true)
+        OR (
+            current_setting('app.current_role', true) = 'user'
+            AND EXISTS (
+                SELECT 1 FROM conversations c
+                WHERE c.id = messages.conversation_id
+                  AND c.user_id::text = NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
+            )
         )
     )
     WITH CHECK (
         current_setting('app.current_role', true) IN ('admin', 'superadmin')
-        OR EXISTS (
-            SELECT 1 FROM conversations c
-            WHERE c.id = messages.conversation_id
-              AND c.user_id::text = current_setting('app.current_user_id', true)
+        OR (
+            current_setting('app.current_role', true) = 'user'
+            AND EXISTS (
+                SELECT 1 FROM conversations c
+                WHERE c.id = messages.conversation_id
+                  AND c.user_id::text = NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
+            )
         )
     );
 
--- documents: permanentes visibles para todos los usuarios autenticados; temporales solo dueño/admin
+-- documents: permanentes visibles a usuarios autenticados (rol 'user'); temporales solo dueño o admin; anónimo sin acceso
 DROP POLICY IF EXISTS p_documents_select ON documents;
 CREATE POLICY p_documents_select ON documents
     FOR SELECT
     USING (
         current_setting('app.current_role', true) IN ('admin', 'superadmin')
-        OR (scope = 'permanent' AND current_setting('app.current_user_id', true) <> '')
+        OR (
+            scope = 'permanent'
+            AND current_setting('app.current_role', true) = 'user'
+            AND NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '') IS NOT NULL
+        )
         OR (
             scope = 'temporary'
+            AND current_setting('app.current_role', true) = 'user'
             AND EXISTS (
                 SELECT 1 FROM conversations c
                 WHERE c.id = documents.conversation_id
-                  AND c.user_id::text = current_setting('app.current_user_id', true)
+                  AND c.user_id::text = NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
             )
         )
     );
@@ -201,23 +246,30 @@ CREATE POLICY p_documents_write_admin ON documents
     USING (current_setting('app.current_role', true) IN ('admin', 'superadmin'))
     WITH CHECK (current_setting('app.current_role', true) IN ('admin', 'superadmin'));
 
--- document_chunks: sigue la visibilidad del documento padre
+-- O-03: document_chunks exige explícitamente rol autenticado válido y sigue la visibilidad del documento padre
 DROP POLICY IF EXISTS p_chunks_select ON document_chunks;
 CREATE POLICY p_chunks_select ON document_chunks
     FOR SELECT
     USING (
         current_setting('app.current_role', true) IN ('admin', 'superadmin')
-        OR EXISTS (
-            SELECT 1 FROM documents d
-            WHERE d.id = document_chunks.document_id
-              AND (
-                  d.scope = 'permanent'
-                  OR EXISTS (
-                      SELECT 1 FROM conversations c
-                      WHERE c.id = d.conversation_id
-                        AND c.user_id::text = current_setting('app.current_user_id', true)
+        OR (
+            current_setting('app.current_role', true) = 'user'
+            AND NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '') IS NOT NULL
+            AND EXISTS (
+                SELECT 1 FROM documents d
+                WHERE d.id = document_chunks.document_id
+                  AND (
+                      d.scope = 'permanent'
+                      OR (
+                          d.scope = 'temporary'
+                          AND EXISTS (
+                              SELECT 1 FROM conversations c
+                              WHERE c.id = d.conversation_id
+                                AND c.user_id::text = NULLIF(TRIM(COALESCE(current_setting('app.current_user_id', true), '')), '')
+                          )
+                      )
                   )
-              )
+            )
         )
     );
 
@@ -227,18 +279,20 @@ CREATE POLICY p_chunks_write_admin ON document_chunks
     USING (current_setting('app.current_role', true) IN ('admin', 'superadmin'))
     WITH CHECK (current_setting('app.current_role', true) IN ('admin', 'superadmin'));
 
--- audit_logs: inserción permitida al runtime; lectura solo admin; UPDATE/DELETE bloqueados
+-- audit_logs: inserción solo desde roles de aplicación con contexto definido; lectura solo admin; UPDATE/DELETE bloqueados
 DROP POLICY IF EXISTS p_audit_insert ON audit_logs;
 CREATE POLICY p_audit_insert ON audit_logs
     FOR INSERT
-    WITH CHECK (TRUE);
+    WITH CHECK (
+        current_setting('app.current_role', true) IN ('user', 'admin', 'superadmin', 'auth_lookup')
+    );
 
 DROP POLICY IF EXISTS p_audit_select_admin ON audit_logs;
 CREATE POLICY p_audit_select_admin ON audit_logs
     FOR SELECT
     USING (current_setting('app.current_role', true) IN ('admin', 'superadmin'));
 
--- 6. Rol de mínimo privilegio para ejecución de la aplicación (sin DDL ni borrado de auditoría)
+-- 6. Rol de mínimo privilegio para ejecución de la aplicación (sin DDL ni borrado/edición de auditoría)
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_runtime') THEN
@@ -247,11 +301,19 @@ BEGIN
 END $$;
 
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM app_runtime;
 GRANT USAGE ON SCHEMA public TO app_runtime;
+
 GRANT SELECT, INSERT, UPDATE, DELETE ON users, conversations, messages, documents, document_chunks, workspaces, document_workspaces TO app_runtime;
 GRANT SELECT, UPDATE (last_login_at, updated_at) ON admins TO app_runtime;
--- Bitácora estrictamente append-only: cero UPDATE, cero DELETE, cero TRUNCATE
-GRANT SELECT, INSERT ON audit_logs TO app_runtime;
-REVOKE UPDATE, DELETE, TRUNCATE ON audit_logs FROM app_runtime;
+
+-- Bitácora estrictamente append-only: revocar todo antes de otorgar solo SELECT e INSERT
+REVOKE ALL ON TABLE audit_logs FROM PUBLIC;
+REVOKE ALL ON TABLE audit_logs FROM app_runtime;
+GRANT SELECT, INSERT ON TABLE audit_logs TO app_runtime;
+REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE audit_logs FROM app_runtime;
+
+REVOKE ALL ON FUNCTION app_search_chunks(vector, UUID[], INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_search_chunks(vector, UUID[], INTEGER) TO app_runtime;
 
 COMMIT;

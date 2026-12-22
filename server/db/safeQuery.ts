@@ -113,6 +113,10 @@ export async function withRlsContext<T>(
   }
 }
 
+const STRICT_EMAIL_RE =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const STRICT_PHONE_RE = /^\+?[0-9\s()-]{10,20}$/;
+
 /**
  * Parameterized repository queries ready for PostgreSQL 16 + pgvector deployments.
  * Zero string concatenation of untrusted values anywhere.
@@ -121,12 +125,33 @@ export const parameterizedRepo = {
   async findUserByLoginCredentials(
     client: ParameterizedClient,
     email: string,
-    phoneDigits: string,
+    phoneRaw: string,
     documentNumber: string,
   ) {
-    const normalizedEmail = z.string().email().max(180).parse(email.trim().toLowerCase());
-    const normalizedPhone = z.string().regex(/^\d{10,15}$/).parse(phoneDigits);
-    const normalizedDoc = z.string().min(5).max(40).regex(/^[A-Za-z0-9-]+$/).parse(documentNumber.trim().toUpperCase());
+    const normalizedEmail = email.trim().toLowerCase();
+    if (
+      normalizedEmail.length > 180 ||
+      normalizedEmail.includes('..') ||
+      !STRICT_EMAIL_RE.test(normalizedEmail)
+    ) {
+      throw new Error('Formato de correo electrónico inválido.');
+    }
+    const localPart = normalizedEmail.split('@')[0] ?? '';
+    if (localPart.startsWith('.') || localPart.endsWith('.')) {
+      throw new Error('Formato de correo electrónico inválido.');
+    }
+
+    const trimmedPhone = phoneRaw.trim();
+    if (!STRICT_PHONE_RE.test(trimmedPhone)) {
+      throw new Error('Formato de teléfono inválido.');
+    }
+    const normalizedPhone = z.string().regex(/^\d{10,15}$/).parse(trimmedPhone.replace(/\D/g, ''));
+    const normalizedDoc = z
+      .string()
+      .min(5)
+      .max(40)
+      .regex(/^[A-Za-z0-9-]+$/)
+      .parse(documentNumber.trim().toUpperCase());
 
     return withRlsContext(client, { role: 'auth_lookup' }, (tx) =>
       safeQuery(
@@ -167,6 +192,7 @@ export const parameterizedRepo = {
 
   async insertAuditLog(
     client: ParameterizedClient,
+    context: RlsSessionContext,
     entry: {
       adminId: string | null;
       adminEmail: string | null;
@@ -185,25 +211,27 @@ export const parameterizedRepo = {
     const safeTargetId = entry.targetId ? UUID_SCHEMA.parse(entry.targetId) : null;
     const safeHash = z.string().regex(/^[0-9a-f]{64}$/).parse(entry.entryHash);
 
-    return safeQuery(
-      client,
-      `INSERT INTO audit_logs
-       (admin_id, admin_email, action, target_type, target_id, metadata, ip_address, request_id, after_hours, prev_hash, entry_hash)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::inet, $8, $9, $10, $11)
-       RETURNING id, created_at`,
-      [
-        safeAdminId,
-        entry.adminEmail,
-        entry.action.slice(0, 80),
-        entry.targetType.slice(0, 50),
-        safeTargetId,
-        JSON.stringify(entry.metadata ?? {}),
-        entry.ipAddress,
-        entry.requestId,
-        Boolean(entry.afterHours),
-        entry.prevHash,
-        safeHash,
-      ],
+    return withRlsContext(client, context, (tx) =>
+      safeQuery(
+        tx,
+        `INSERT INTO audit_logs
+         (admin_id, admin_email, action, target_type, target_id, metadata, ip_address, request_id, after_hours, prev_hash, entry_hash)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::inet, $8, $9, $10, $11)
+         RETURNING id, created_at`,
+        [
+          safeAdminId,
+          entry.adminEmail,
+          entry.action.slice(0, 80),
+          entry.targetType.slice(0, 50),
+          safeTargetId,
+          JSON.stringify(entry.metadata ?? {}),
+          entry.ipAddress,
+          entry.requestId,
+          Boolean(entry.afterHours),
+          entry.prevHash,
+          safeHash,
+        ],
+      ),
     );
   },
 };
